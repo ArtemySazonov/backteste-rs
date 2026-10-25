@@ -1,0 +1,34 @@
+# Project Guidelines
+
+## Scope
+
+- Treat Rust source as the behavior source of truth. Treat older proposals as potentially stale.
+- Keep pending work from other iterations intact. Do not reset, stash, stage, commit, push, or run destructive hooks automatically.
+- Change only files owned by the current task. Human authorization and host policies control delegation and Git actions.
+
+## Architecture
+
+- `crates/core` owns exact-decimal values, replay state, limits, fees, impact, strategies, and reports.
+- `crates/moex` streams the ten-column MOEX CSV contract. It preserves file order and validates row-dependent fields.
+- `crates/python` exposes the Rust engine through PyO3. Keep Python calls at the binding boundary and avoid per-event Python callbacks.
+- Use [docs/core.md](docs/core.md), [docs/moex-format.md](docs/moex-format.md), and [docs/moex-parser.md](docs/moex-parser.md) for canonical contracts.
+- `Cargo.lock` is committed for reproducible CI and wheel builds. It does not pin downstream Rust consumers.
+
+## Correctness
+
+- Use checked exact arithmetic. Do not replace decimal values with binary floating point.
+- Preserve event order, sequence identity, instrument isolation, and configured position and report limits.
+- Do not infer future state during replay. Strategy decisions must use only the observation boundary that the configuration selects.
+- Keep pending and completed trade-pair limits distinct. Do not claim exchange priority, historical metadata, fees, or impact unless the source and configuration provide them.
+
+## Validation
+
+- Rust checks: `cargo test --workspace --locked` and `cargo check --workspace --locked`.
+- Python checks: build a wheel with `python -m maturin build --locked --out target/wheels`, install it in a clean environment, then run `python -m pytest -v`.
+- Use mocked ISS responses in tests. Do not require network access for the test suite.
+- Read the focused skill under `.github/skills/` before work that matches its trigger. Record limitations when a command cannot run.
+
+## Worktree
+
+- Inspect `git status --short --branch` before edits. Preserve unrelated user changes.
+- Do not add production behavior, tests, CI changes, or dependency churn to documentation-only work.
