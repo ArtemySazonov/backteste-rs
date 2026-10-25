@@ -1,4 +1,21 @@
 from typing import Optional, Sequence
+class IssInstrumentMetadata:
+    engine: str
+    market: str
+    board: str
+    security: str
+    lot_size: int
+    minimum_tick: str
+    price_decimals: int
+    currency: str
+    retrieved_at: str
+    source_url: str
+    historical_limit: str
+
+    @staticmethod
+    def fetch(engine: str, market: str, board: str, security: str) -> IssInstrumentMetadata: ...
+
+
 
 
 class Strategy:
@@ -13,6 +30,8 @@ class Strategy:
 
 
 class BacktestConfig:
+    iss_metadata: list[IssInstrumentMetadata]
+
     def __init__(
         self,
         instruments: Sequence[tuple[str, int, int]],
@@ -25,6 +44,7 @@ class BacktestConfig:
         observation: str = "completed_trade_pair",
         strategies: Sequence[Strategy] = (),
         completed_trade_pair_limit: int = 1_000_000,
+        iss_metadata: Sequence[IssInstrumentMetadata] = (),
     ) -> None: ...
 
 

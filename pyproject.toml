@@ -12,3 +12,4 @@ description = "Exact-decimal Rust order-log backtesting engine with Python bindi
 manifest-path = "crates/python/Cargo.toml"
 module-name = "backteste_rs"
 bindings = "pyo3"
+features = ["extension-module"]

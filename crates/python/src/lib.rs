@@ -1,5 +1,3 @@
-use std::str::FromStr;
-
 use backteste_rs_core::{
     BacktestConfig, BacktestEngine, Decimal, ExecutionReport, FeeSchedule, ImpactModel,
     InstrumentConfig, InstrumentId, MarketOrder, ObservationBoundary, ReplayConfig, RunReport,
@@ -8,6 +6,11 @@ use backteste_rs_core::{
 use backteste_rs_moex::MoexEventSource;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use std::str::FromStr;
+
+mod iss;
+
+use iss::IssInstrumentMetadataPy;
 
 fn decimal(value: &str) -> PyResult<Decimal> {
     Decimal::from_str(value)
@@ -71,6 +74,8 @@ fn side_from_str(value: &str) -> PyResult<Side> {
 #[derive(Clone)]
 struct BacktestConfigPy {
     instruments: Vec<(String, u32, u32)>,
+    #[pyo3(get)]
+    iss_metadata: Vec<IssInstrumentMetadataPy>,
     starting_cash_rub: String,
     fee_rate: String,
     impact_per_unit: String,
@@ -85,7 +90,7 @@ struct BacktestConfigPy {
 #[pymethods]
 impl BacktestConfigPy {
     #[new]
-    #[pyo3(signature = (instruments, starting_cash_rub, fee_rate="0", impact_per_unit="0", pending_trade_pair_limit=100000, max_execution_reports=1000000, max_position=1000000000, observation="completed_trade_pair", strategies=Vec::new(), completed_trade_pair_limit=1000000))]
+    #[pyo3(signature = (instruments, starting_cash_rub, fee_rate="0", impact_per_unit="0", pending_trade_pair_limit=100000, max_execution_reports=1000000, max_position=1000000000, observation="completed_trade_pair", strategies=Vec::new(), completed_trade_pair_limit=1000000, iss_metadata=Vec::new()))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         instruments: Vec<(String, u32, u32)>,
@@ -98,6 +103,7 @@ impl BacktestConfigPy {
         observation: &str,
         strategies: Vec<Py<Strategy>>,
         completed_trade_pair_limit: usize,
+        iss_metadata: Vec<Py<IssInstrumentMetadataPy>>,
     ) -> PyResult<Self> {
         if instruments.is_empty()
             || pending_trade_pair_limit == 0
@@ -136,10 +142,24 @@ impl BacktestConfigPy {
             }
             Ok(())
         })?;
-        let strategies =
+        let strategies: Vec<Strategy> =
             Python::with_gil(|py| strategies.iter().map(|s| s.borrow(py).clone()).collect());
+        let iss_metadata: Vec<IssInstrumentMetadataPy> = Python::with_gil(|py| {
+            iss_metadata
+                .iter()
+                .map(|metadata| metadata.borrow(py).clone())
+                .collect()
+        });
+        for metadata in &iss_metadata {
+            if !names.contains(&metadata.security) {
+                return Err(PyValueError::new_err(
+                    "ISS metadata security must match a configured instrument",
+                ));
+            }
+        }
         Ok(Self {
             instruments,
+            iss_metadata,
             starting_cash_rub,
             fee_rate: fee_rate.into(),
             impact_per_unit: impact_per_unit.into(),
@@ -318,6 +338,7 @@ impl BacktestEnginePy {
 
 #[pymodule]
 fn backteste_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<IssInstrumentMetadataPy>()?;
     module.add_class::<Strategy>()?;
     module.add_class::<BacktestConfigPy>()?;
     module.add_class::<MarketOrderPy>()?;

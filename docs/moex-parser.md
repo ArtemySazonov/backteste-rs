@@ -9,3 +9,8 @@ The adapter accepts nine-digit millisecond and twelve-digit microsecond `TIME` v
 `EventSeq` starts at one and counts physical data records. It does not use `NO`, which remains unsupported as a public event field by the core API. The source `NO` value is validated as an unsigned integer but is not retained. The core owns trade-pair reconciliation, pending-pair limits, and book mutation. The adapter makes no claim that a full exchange file is valid.
 
 Run focused tests with `cargo test -p backteste-rs-moex` from the workspace root.
+
+Python callers can fetch current instrument metadata separately with
+`IssInstrumentMetadata.fetch(engine, market, board, security)`. This explicit
+request is not part of CSV parsing or replay. See [moex-format.md](moex-format.md)
+for metadata fields and historical-use limits.

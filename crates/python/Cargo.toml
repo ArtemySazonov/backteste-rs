@@ -7,7 +7,11 @@ edition = "2021"
 name = "backteste_rs"
 crate-type = ["cdylib"]
 
+[features]
+extension-module = ["pyo3/extension-module"]
+
 [dependencies]
 backteste-rs-core = { path = "../core" }
 backteste-rs-moex = { path = "../moex" }
-pyo3 = { version = "0.21", features = ["extension-module"] }
+pyo3 = { version = "0.21" }
+serde_json = "1"

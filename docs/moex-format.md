@@ -110,3 +110,22 @@ impl BacktestEngine {
 - Extracted both PDFs with macOS PDFKit (`swift -e ...`); inspected the first 30 rows, selected trade/cancel samples, final 8 rows, and a streaming action-count pass. No Python package or external extractor was installed.
 
 The bundled documents do not establish tick size, lot size, currency per instrument, fee or impact model, complete startup state, trade-pair completeness/adjacency, exchange sequencing guarantees, market hours, auction behavior, or clock/date semantics. Require explicit configuration or report these as unknown. Full exchange matching and generative adversarial network (GAN) simulation are deferred.
+
+## Current MOEX ISS metadata
+
+The Python API can fetch current metadata from
+`/iss/engines/{engine}/markets/{market}/boards/{board}/securities/{security}.json?iss.meta=off`.
+The caller must select all four identifiers. The parser locates `SECID`,
+`BOARDID`, `LOTSIZE`, `DECIMALS`, `MINSTEP`, and `CURRENCYID` by the names in
+the JSON `columns` array. It rejects missing fields, missing or ambiguous
+matching rows, invalid lot sizes or ticks, and empty currency values.
+
+The result records the source URL and retrieval time. ISS values describe
+current terms only; they do not validate historical terms for
+`OrderLog20200218.txt`. `LOTSIZE` does not define the historical `VOLUME` unit,
+so the adapter does not transform volume. Attaching metadata to
+`BacktestConfig` does not alter its configured price or quantity scales.
+Historical use requires reviewed overrides. Fees, impact, initial book state,
+trade pairing, auction behavior, and exchange guarantees remain outside this
+metadata response. The request has a 10-second timeout and occurs only when
+the fetch method is called, never during import or replay.
