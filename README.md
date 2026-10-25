@@ -1,0 +1,67 @@
+# backteste-rs
+
+`backteste-rs` is a Rust order-log replay engine with a Python API. Rust parses
+and replays the MOEX equity/currency Full Orders Log (type A). Python selects
+Rust-native strategies and reads exact-decimal reports. Python callbacks do
+not run for individual events.
+
+The distribution name is `backteste-rs`. Import it as `backteste_rs`. The
+public classes are `Strategy`, `BacktestConfig`, `MarketOrder`,
+`BacktestEngine`, `Fill`, `ExecutionReport`, and `RunReport`.
+
+## Install and run
+
+Build and install the extension in the active Python environment with maturin:
+
+```sh
+python -m pip install maturin
+maturin develop
+```
+
+Run this complete example after installation. It uses a synthetic two-row CSV
+and does not claim to reconstruct a complete exchange opening book.
+
+```python
+import backteste_rs
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+with TemporaryDirectory() as directory:
+    sample = Path(directory) / "sample.csv"
+    sample.write_text(
+        "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n"
+        "1,SBER,S,100000000000,10,1,100,2,,\n"
+        "2,SBER,B,100000000001,11,1,99,2,,\n",
+        encoding="utf-8",
+    )
+    strategy = backteste_rs.Strategy("once_after_events", 1, "SBER", "buy", 1)
+    config = backteste_rs.BacktestConfig(
+        [("SBER", 2, 0)],
+        "1000000",
+        observation="each_record",
+        strategies=[strategy],
+    )
+    report = backteste_rs.BacktestEngine(config).run(str(sample))
+    assert len(report.executions) == 1
+    execution = report.executions[0]
+    assert len(execution.fills) == 1
+    assert execution.vwap == "100"
+    assert report.final_cash_rub == "999900"
+    print(len(execution.fills), execution.vwap, report.final_cash_rub)
+```
+
+The bundled `OrderLog20200218.txt` is 177 MB and contains 307 symbols. Full
+replay is not validated and an integration run reported `Book(Overfill)`; its
+cause is unknown. Do not use the SBER-only example against that file. Filtered
+replay is unsupported unless selected rows preserve required source order and
+state. Filtering does not establish a complete opening book. No replay,
+memory, or runtime result is claimed for future 1 TB workloads.
+
+All exact decimal values passed to and returned from the API are decimal
+strings. Do not pass binary floating-point values. `BacktestConfig` accepts
+positive limits for pending pairs, completed pair identifiers, execution
+reports, and positions. `completed_trade_pair_limit` defaults to 1,000,000.
+`MarketOrder` and `submit_market_order` provide direct simulated order
+submission. Reports expose fills, VWAP, remainder, fees, and impact proxy.
+`BacktestEngine.run` releases the Python Global Interpreter Lock while Rust
+reads and replays the file.

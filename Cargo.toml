@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/core", "crates/moex", "crates/python"]
+resolver = "2"

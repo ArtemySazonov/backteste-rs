@@ -1,0 +1,13 @@
+[package]
+name = "backteste-rs-python"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "backteste_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+backteste-rs-core = { path = "../core" }
+backteste-rs-moex = { path = "../moex" }
+pyo3 = { version = "0.21", features = ["extension-module"] }

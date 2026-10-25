@@ -1,0 +1,12 @@
+[package]
+name = "backteste-rs-moex"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "backteste_rs_moex"
+path = "src/lib.rs"
+
+[dependencies]
+backteste-rs-core = { path = "../core" }
+csv = "1"

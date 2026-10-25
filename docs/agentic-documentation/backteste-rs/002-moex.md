@@ -1,0 +1,8 @@
+# Decision Record: Streaming MOEX Adapter
+
+- Owner: Quantitative Developer. Workflow/batch: backteste-rs. Iteration: 002. Shard: lead/moex. Affected artifacts: `crates/moex/**`, `docs/moex-parser.md`.
+- Problem: The replay engine needs validated MOEX rows without file-sized memory use or exchange semantics beyond the approved contract.
+- Decision: Implement a streaming CSV `EventSource`, exact core `Decimal::from_str` conversion, strict ten-field validation, supported timestamp formats, and physical-record `EventSeq`. Keep trade-pair reconciliation in core. Validate source `NO` without substituting it for sequence; the core API has no provenance extension.
+- Reason and alternative: This preserves deterministic file order and bounds adapter memory. Pairing in the adapter was rejected because the core owns reconciliation and its configured pair cap.
+- Evidence and uncertainty: `cargo test -p backteste-rs-moex` passes all four adapter tests, including timestamp precision, CRLF, blank optionals, sequence, malformed trades, column mismatch, malformed decimal syntax, and decimal overflow. The adapter compiles against the current core API. Core trade-pair reconciliation and bounded-results hardening remain downstream integration dependencies; no full-workspace result is claimed.
+- Review: Quantitative QA Engineer (review shard `lead/moex-qa`) initially returned `PASS_WITH_CONDITIONS`, requiring the record to state explicitly that core integration remained pending. The owner made that correction; the QA follow-up accepted it and returned `PASS`. QA also noted optional direct tests for invalid headers, source numbers, clock boundaries, and non-trade trade fields.
