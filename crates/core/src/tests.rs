@@ -1,0 +1,448 @@
+use crate::book::Book;
+use crate::decimal::{DEFAULT_MAX_EXECUTION_REPORTS, DEFAULT_MAX_POSITION, MAX_DECIMAL_SCALE};
+use crate::*;
+fn dec(text: &str) -> Decimal {
+    text.parse().unwrap()
+}
+#[allow(clippy::too_many_arguments)]
+fn event(
+    sequence: u64,
+    instrument: &str,
+    side: Side,
+    id: u64,
+    action: OrderAction,
+    price: &str,
+    volume: u64,
+    trade: Option<u64>,
+) -> OrderEvent {
+    OrderEvent {
+        sequence: EventSeq(sequence),
+        instrument: InstrumentId(instrument.into()),
+        side,
+        timestamp: Timestamp {
+            raw: "100000000000".into(),
+            micros_since_midnight: 36_000_000_000,
+        },
+        order_id: OrderId(id),
+        action,
+        price: dec(price),
+        volume,
+        trade_id: trade.map(TradeId),
+        trade_price: trade.map(|_| dec(price)),
+    }
+}
+fn config(cash: &str) -> BacktestConfig {
+    BacktestConfig {
+        instruments: vec![InstrumentConfig {
+            id: InstrumentId("X".into()),
+            price_scale: 2,
+            quantity_scale: 0,
+        }],
+        starting_cash_rub: dec(cash),
+        replay: ReplayConfig {
+            pending_trade_pair_limit: 8,
+            completed_trade_pair_limit: 1_000_000,
+            max_execution_reports: DEFAULT_MAX_EXECUTION_REPORTS,
+            max_position: DEFAULT_MAX_POSITION,
+            observation: ObservationBoundary::EachRecord,
+            fee_schedule: FeeSchedule { rate: dec("0.01") },
+            impact: ImpactModel { per_unit: dec("0") },
+        },
+        strategies: vec![],
+    }
+}
+#[test]
+fn strategy_and_engine_are_send() {
+    fn assert_send<T: Send>() {}
+
+    assert_send::<Box<dyn RustStrategy>>();
+    assert_send::<BacktestEngine>();
+}
+struct Source(Vec<OrderEvent>);
+impl EventSource for Source {
+    fn next_event(&mut self) -> Result<Option<OrderEvent>, FeedError> {
+        if self.0.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(self.0.remove(0)))
+        }
+    }
+}
+#[test]
+fn decimal_is_exact_and_checked() {
+    assert_eq!(dec("1.2300").to_string(), "1.23");
+    assert_eq!(
+        dec("0.1").checked_add(dec("0.2")).unwrap().to_string(),
+        "0.3"
+    );
+    assert_eq!(dec("0.9").cmp(&dec("1")), std::cmp::Ordering::Less);
+    assert!(Decimal::new(i128::MAX, 0)
+        .unwrap()
+        .checked_mul(Decimal::new(10, 0).unwrap())
+        .is_err());
+    assert!(Decimal::new(1, MAX_DECIMAL_SCALE + 1).is_err());
+    assert!(Decimal::try_new(1, MAX_DECIMAL_SCALE + 1).is_err());
+    assert!(format!("1.{}", "0".repeat(MAX_DECIMAL_SCALE as usize + 1))
+        .parse::<Decimal>()
+        .is_err());
+    assert_eq!(
+        dec("0.0").cmp(&Decimal::new(0, 0).unwrap()),
+        std::cmp::Ordering::Equal
+    );
+}
+#[test]
+fn paired_trade_is_applied_once_before_observation() {
+    let mut engine = BacktestEngine::new(config("1000")).unwrap();
+    let events = vec![
+        event(1, "X", Side::Buy, 1, OrderAction::Add, "10", 5, None),
+        event(2, "X", Side::Sell, 2, OrderAction::Add, "11", 5, None),
+        event(3, "X", Side::Buy, 1, OrderAction::Trade, "10", 2, Some(7)),
+        event(4, "X", Side::Sell, 2, OrderAction::Trade, "11", 2, Some(7)),
+    ];
+    let mut events = events;
+    events[3].trade_price = Some(dec("10"));
+    let report = engine.run(Source(events)).unwrap();
+    assert_eq!(report.event_count, 4);
+    let snapshot = engine.snapshot(&InstrumentId("X".into())).unwrap();
+    assert_eq!(snapshot.bids[0].visible, 3);
+    assert_eq!(snapshot.asks[0].visible, 3);
+}
+#[test]
+fn cancel_removes_remaining_quantity_and_unknown_updates_fail() {
+    let mut book = Book::default();
+    book.apply(&event(1, "X", Side::Buy, 9, OrderAction::Add, "2", 4, None))
+        .unwrap();
+    book.apply(&event(
+        2,
+        "X",
+        Side::Buy,
+        9,
+        OrderAction::Cancel,
+        "2",
+        4,
+        None,
+    ))
+    .unwrap();
+    assert!(book.bids.is_empty());
+    assert_eq!(
+        book.apply(&event(
+            3,
+            "X",
+            Side::Buy,
+            99,
+            OrderAction::Cancel,
+            "2",
+            1,
+            None
+        )),
+        Err(BookError::UnknownOrder)
+    );
+}
+#[test]
+fn execution_consumes_depth_and_accounts_for_fees() {
+    let mut engine = BacktestEngine::new(config("100")).unwrap();
+    engine
+        .apply_event(event(
+            1,
+            "X",
+            Side::Sell,
+            1,
+            OrderAction::Add,
+            "10",
+            2,
+            None,
+        ))
+        .unwrap();
+    let first = engine
+        .submit_market_order(MarketOrder {
+            instrument: InstrumentId("X".into()),
+            side: Side::Buy,
+            quantity: 3,
+        })
+        .unwrap();
+    assert_eq!(first.fills[0].quantity, 2);
+    assert_eq!(first.vwap, Some(dec("10")));
+    assert_eq!(first.remainder, 1);
+    assert_eq!(first.fees, dec("0.2"));
+    assert_eq!(engine.cash, dec("79.8"));
+    let second = engine
+        .submit_market_order(MarketOrder {
+            instrument: InstrumentId("X".into()),
+            side: Side::Buy,
+            quantity: 1,
+        })
+        .unwrap();
+    assert!(second.fills.is_empty());
+    assert_eq!(second.remainder, 1);
+}
+#[test]
+fn unrelated_price_change_does_not_restore_consumed_depth() {
+    let mut engine = BacktestEngine::new(config("1000")).unwrap();
+    engine
+        .apply_event(event(
+            1,
+            "X",
+            Side::Sell,
+            1,
+            OrderAction::Add,
+            "10",
+            1,
+            None,
+        ))
+        .unwrap();
+    engine
+        .apply_event(event(
+            2,
+            "X",
+            Side::Sell,
+            2,
+            OrderAction::Add,
+            "11",
+            1,
+            None,
+        ))
+        .unwrap();
+    let buy = MarketOrder {
+        instrument: InstrumentId("X".into()),
+        side: Side::Buy,
+        quantity: 1,
+    };
+    engine.submit_market_order(buy.clone()).unwrap();
+    engine
+        .apply_event(event(
+            3,
+            "X",
+            Side::Sell,
+            3,
+            OrderAction::Add,
+            "11",
+            1,
+            None,
+        ))
+        .unwrap();
+    let next = engine.submit_market_order(buy).unwrap();
+    assert_eq!(next.fills[0].price, dec("11"));
+}
+#[test]
+fn completed_pair_boundary_waits_for_pair() {
+    let mut cfg = config("1000");
+    cfg.replay.observation = ObservationBoundary::CompletedTradePair;
+    cfg.strategies.push(StrategySpec {
+        kind: "once_after_events".into(),
+        after_events: 1,
+        instrument: InstrumentId("X".into()),
+        side: Side::Buy,
+        quantity: 1,
+    });
+    let report = BacktestEngine::new(cfg)
+        .unwrap()
+        .run(Source(vec![event(
+            1,
+            "X",
+            Side::Sell,
+            1,
+            OrderAction::Add,
+            "10",
+            1,
+            None,
+        )]))
+        .unwrap();
+    assert!(report.executions.is_empty());
+}
+#[test]
+fn pending_pair_on_one_instrument_blocks_observation_and_fill_on_another() {
+    let mut cfg = config("1000");
+    cfg.instruments.push(InstrumentConfig {
+        id: InstrumentId("Y".into()),
+        price_scale: 2,
+        quantity_scale: 0,
+    });
+    cfg.replay.observation = ObservationBoundary::CompletedTradePair;
+    cfg.strategies.push(StrategySpec {
+        kind: "once_after_events".into(),
+        after_events: 1,
+        instrument: InstrumentId("Y".into()),
+        side: Side::Buy,
+        quantity: 1,
+    });
+    let events = vec![
+        event(1, "Y", Side::Sell, 10, OrderAction::Add, "10", 1, None),
+        event(2, "X", Side::Buy, 1, OrderAction::Add, "9", 1, None),
+        event(3, "X", Side::Sell, 2, OrderAction::Add, "9", 1, None),
+        event(4, "X", Side::Buy, 1, OrderAction::Trade, "9", 1, Some(7)),
+        event(5, "X", Side::Sell, 2, OrderAction::Trade, "9", 1, Some(7)),
+    ];
+    let report = BacktestEngine::new(cfg)
+        .unwrap()
+        .run(Source(events))
+        .unwrap();
+    assert_eq!(report.executions.len(), 1);
+    assert_eq!(report.executions[0].fills[0].price, dec("10"));
+}
+#[test]
+fn completed_trade_limit_is_lifetime_bound_separate_from_pending_limit() {
+    let mut cfg = config("1000");
+    cfg.replay.pending_trade_pair_limit = 2;
+    cfg.replay.completed_trade_pair_limit = 1;
+    let mut engine = BacktestEngine::new(cfg).unwrap();
+    let mut events = vec![
+        event(1, "X", Side::Buy, 1, OrderAction::Add, "10", 3, None),
+        event(2, "X", Side::Sell, 2, OrderAction::Add, "10", 3, None),
+        event(3, "X", Side::Buy, 1, OrderAction::Trade, "10", 1, Some(7)),
+        event(4, "X", Side::Sell, 2, OrderAction::Trade, "10", 1, Some(7)),
+        event(5, "X", Side::Buy, 1, OrderAction::Trade, "10", 1, Some(8)),
+        event(6, "X", Side::Sell, 2, OrderAction::Trade, "10", 1, Some(8)),
+    ];
+    events[3].trade_price = Some(dec("10"));
+    events[4].trade_price = Some(dec("10"));
+    events[5].trade_price = Some(dec("10"));
+    let rejected = events.pop().unwrap();
+    for event in events {
+        engine.apply_event(event).unwrap();
+    }
+    let before = engine.snapshot(&InstrumentId("X".into())).unwrap();
+    assert_eq!(engine.apply_event(rejected), Err(RunError::SeenTradeLimit));
+    assert_eq!(engine.snapshot(&InstrumentId("X".into())).unwrap(), before);
+}
+#[test]
+fn sell_orders_cannot_create_unbacked_cash() {
+    let mut engine = BacktestEngine::new(config("1000")).unwrap();
+    engine
+        .apply_event(event(1, "X", Side::Buy, 1, OrderAction::Add, "9", 2, None))
+        .unwrap();
+    engine
+        .apply_event(event(
+            2,
+            "X",
+            Side::Sell,
+            2,
+            OrderAction::Add,
+            "10",
+            1,
+            None,
+        ))
+        .unwrap();
+    let buy = MarketOrder {
+        instrument: InstrumentId("X".into()),
+        side: Side::Buy,
+        quantity: 1,
+    };
+    engine.submit_market_order(buy).unwrap();
+    let sell = MarketOrder {
+        instrument: InstrumentId("X".into()),
+        side: Side::Sell,
+        quantity: 2,
+    };
+    assert_eq!(
+        engine.submit_market_order(sell),
+        Err(ExecutionError::InsufficientPosition)
+    );
+}
+#[test]
+fn partial_sell_reduces_position_only_by_filled_quantity() {
+    let mut engine = BacktestEngine::new(config("1000")).unwrap();
+    engine
+        .apply_event(event(1, "X", Side::Buy, 1, OrderAction::Add, "9", 1, None))
+        .unwrap();
+    engine
+        .apply_event(event(
+            2,
+            "X",
+            Side::Sell,
+            2,
+            OrderAction::Add,
+            "10",
+            2,
+            None,
+        ))
+        .unwrap();
+    engine
+        .submit_market_order(MarketOrder {
+            instrument: InstrumentId("X".into()),
+            side: Side::Buy,
+            quantity: 2,
+        })
+        .unwrap();
+    assert_eq!(engine.positions.get(&InstrumentId("X".into())), Some(&2));
+    let report = engine
+        .submit_market_order(MarketOrder {
+            instrument: InstrumentId("X".into()),
+            side: Side::Sell,
+            quantity: 2,
+        })
+        .unwrap();
+    assert_eq!(report.remainder, 1);
+    assert_eq!(engine.positions.get(&InstrumentId("X".into())), Some(&1));
+}
+#[test]
+fn failed_execution_does_not_consume_depth_or_cash() {
+    let mut engine = BacktestEngine::new(config("1")).unwrap();
+    engine
+        .apply_event(event(
+            1,
+            "X",
+            Side::Sell,
+            1,
+            OrderAction::Add,
+            "10",
+            2,
+            None,
+        ))
+        .unwrap();
+    let before = engine.snapshot(&InstrumentId("X".into())).unwrap();
+    let cash = engine.cash;
+    assert_eq!(
+        engine.submit_market_order(MarketOrder {
+            instrument: InstrumentId("X".into()),
+            side: Side::Buy,
+            quantity: 1
+        }),
+        Err(ExecutionError::InsufficientCash)
+    );
+    assert_eq!(engine.snapshot(&InstrumentId("X".into())).unwrap(), before);
+    assert_eq!(engine.cash, cash);
+}
+#[test]
+fn configured_result_and_position_limits_fail_without_side_effects() {
+    let mut cfg = config("1000");
+    cfg.replay.max_execution_reports = 1;
+    cfg.replay.max_position = 1;
+    let mut engine = BacktestEngine::new(cfg).unwrap();
+    engine
+        .apply_event(event(
+            1,
+            "X",
+            Side::Sell,
+            1,
+            OrderAction::Add,
+            "10",
+            2,
+            None,
+        ))
+        .unwrap();
+    let buy = MarketOrder {
+        instrument: InstrumentId("X".into()),
+        side: Side::Buy,
+        quantity: 2,
+    };
+    assert_eq!(
+        engine.submit_market_order(buy.clone()),
+        Err(ExecutionError::PositionLimit)
+    );
+    assert_eq!(engine.cash, dec("1000"));
+    assert_eq!(
+        engine.snapshot(&InstrumentId("X".into())).unwrap().asks[0].visible,
+        2
+    );
+    let first = engine
+        .submit_market_order(MarketOrder {
+            quantity: 1,
+            ..buy.clone()
+        })
+        .unwrap();
+    assert_eq!(first.remainder, 0);
+    assert_eq!(
+        engine.submit_market_order(MarketOrder { quantity: 1, ..buy }),
+        Err(ExecutionError::ReportLimit)
+    );
+}

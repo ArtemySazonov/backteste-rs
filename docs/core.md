@@ -2,6 +2,10 @@
 
 The `backteste-rs-core` crate provides exact decimal values, the provider-neutral event API, visible books, a bounded trade-pair replay engine, native strategy support, and deterministic market-order execution. The crate has no Python callbacks or external runtime dependencies. The sibling `backteste-rs-moex` crate provides the CSV `EventSource` adapter.
 
+## Source modules
+
+The public API remains available from the crate root. Private source modules group decimal arithmetic (`decimal`), event types (`events`), books (`book`), replay configuration (`config`), models and errors (`model`), strategies (`strategy`), engine replay (`engine`), and order execution (`execution`). The test module contains the core unit tests. This layout does not change replay behavior or the public root import paths.
+
 ## Event and book API
 
 `OrderEvent` contains `sequence: EventSeq`, `instrument: InstrumentId`, `side: Side`, `timestamp: Timestamp`, `order_id: OrderId`, `action: OrderAction`, `price: Decimal`, `volume: u64`, `trade_id: Option<TradeId>`, and `trade_price: Option<Decimal>`. `EventSource::next_event` returns `Result<Option<OrderEvent>, FeedError>`. Parser errors can construct `FeedError` from either `String` or `&str`.
@@ -26,4 +30,4 @@ Market orders sweep currently visible opposite-side levels in price priority. Th
 
 `EachRecord` observes after each valid non-trade record and after a complete trade pair. `CompletedTradePair` observes only after a complete trade pair. While any trade pair is pending, neither mode exposes an observation, including for other instruments. Both modes use source order and do not use future events. The execution-report cap bounds report memory independently of event count when strategy state is bounded; a cap breach fails with `ExecutionError::ReportLimit`. A failed run does not roll back earlier engine state. Do not resume a poisoned engine after a run failure; create a new engine and replay from the required starting state. The Python binding exposes the Rust engine through PyO3. V1 has no result sink, latency model, tick/lot conversion, instrument-currency conversion, exchange matching, or GAN simulation. Timestamp monotonicity and whole-run rollback after feed failure are not guaranteed. Latency is absent and this engine is not production-certified.
 
-Run the package tests with `cargo test -p backteste-rs-core` and the workspace tests with `cargo test --workspace` after the MOEX crate is present.
+Run the package tests with `cargo test -p backteste-rs-core --locked` and the workspace tests with `cargo test --workspace --locked` after the MOEX crate is present.
