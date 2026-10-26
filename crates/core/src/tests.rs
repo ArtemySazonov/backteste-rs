@@ -1,6 +1,8 @@
 use crate::book::Book;
 use crate::decimal::{DEFAULT_MAX_EXECUTION_REPORTS, DEFAULT_MAX_POSITION, MAX_DECIMAL_SCALE};
 use crate::*;
+mod coverage;
+
 fn dec(text: &str) -> Decimal {
     text.parse().unwrap()
 }
@@ -31,7 +33,7 @@ fn event(
         trade_price: trade.map(|_| dec(price)),
     }
 }
-fn config(cash: &str) -> BacktestConfig {
+pub(crate) fn config(cash: &str) -> BacktestConfig {
     BacktestConfig {
         instruments: vec![InstrumentConfig {
             id: InstrumentId("X".into()),

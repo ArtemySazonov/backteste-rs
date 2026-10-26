@@ -123,19 +123,21 @@ impl BacktestEngine {
         } else {
             None
         };
-        if let Some((bids, asks)) = self.liquidity.get_mut(&order.instrument) {
-            for fill in &fills {
-                let book = if order.side == Side::Buy {
-                    &mut *asks
-                } else {
-                    &mut *bids
-                };
-                let rem = book.get(&fill.price).copied().unwrap_or(0) - fill.quantity;
-                if rem == 0 {
-                    book.remove(&fill.price);
-                } else {
-                    book.insert(fill.price, rem);
-                }
+        let (bids, asks) = self
+            .liquidity
+            .get_mut(&order.instrument)
+            .expect("liquidity entry remains present after the initial lookup");
+        for fill in &fills {
+            let book = if order.side == Side::Buy {
+                &mut *asks
+            } else {
+                &mut *bids
+            };
+            let rem = book.get(&fill.price).copied().unwrap_or(0) - fill.quantity;
+            if rem == 0 {
+                book.remove(&fill.price);
+            } else {
+                book.insert(fill.price, rem);
             }
         }
         self.cash = new_cash;

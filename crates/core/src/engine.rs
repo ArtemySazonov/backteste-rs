@@ -209,7 +209,7 @@ impl BacktestEngine {
             .ok_or(RunError::Book(BookError::Overflow))?;
         Ok(true)
     }
-    fn observe(&mut self) {
+    fn observe(&mut self) -> Result<(), RunError> {
         let context = StrategyContext {
             books: self
                 .books
@@ -227,9 +227,11 @@ impl BacktestEngine {
             .collect();
         for decision in decisions {
             for order in decision.market_orders {
-                let _ = self.submit_market_order(order);
+                self.submit_market_order(order)
+                    .map_err(RunError::Execution)?;
             }
         }
+        Ok(())
     }
     pub fn run<S: EventSource>(&mut self, mut source: S) -> Result<RunReport, RunError> {
         if self.poisoned {
@@ -253,7 +255,7 @@ impl BacktestEngine {
                 && (self.config.replay.observation == ObservationBoundary::EachRecord
                     || completed_trade)
             {
-                self.observe();
+                self.observe()?;
             }
         }
         if !self.pending.is_empty() {
@@ -266,3 +268,7 @@ impl BacktestEngine {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "tests/engine_invariants.rs"]
+mod invariant_tests;

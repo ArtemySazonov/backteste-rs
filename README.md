@@ -51,8 +51,10 @@ with TemporaryDirectory() as directory:
 ```
 
 The bundled `OrderLog20200218.txt` is 177 MB and contains 307 symbols. Full
-replay is not validated and an integration run reported `Book(Overfill)`; its
-cause is unknown. Do not use the SBER-only example against that file. Filtered
+replay is not validated. Strict replay rejects physical CSV line 58,214
+(`NO=58213`): the NVTK sell-side trade quantity exceeds the tracked order
+remainder. The source contract does not explain this mismatch. Do not bypass
+the overfill check or use the SBER-only example against that file. Filtered
 replay is unsupported unless selected rows preserve required source order and
 state. Filtering does not establish a complete opening book. No replay,
 memory, or runtime result is claimed for future 1 TB workloads.
@@ -64,7 +66,9 @@ reports, and positions. `completed_trade_pair_limit` defaults to 1,000,000.
 `MarketOrder` and `submit_market_order` provide direct simulated order
 submission. Reports expose fills, VWAP, remainder, fees, and impact proxy.
 `BacktestEngine.run` releases the Python Global Interpreter Lock while Rust
-reads and replays the file.
+reads and replays the file. A failed strategy-generated market order fails the
+run. The engine is then poisoned and cannot resume; create a new engine and
+replay from the required starting state.
 
 ## Current instrument metadata
 

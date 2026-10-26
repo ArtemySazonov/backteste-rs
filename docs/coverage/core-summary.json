@@ -1,0 +1,55 @@
+{
+  "workflow": "backteste-rs",
+  "iteration": "008",
+  "shard": "release-lead/code",
+  "status": "threshold_passed",
+  "coverage": {
+    "metric": "LLVM source line coverage",
+    "covered": 756,
+    "total": 763,
+    "percent": 99.08256880733946,
+    "threshold_percent": 99.0,
+    "threshold_passed": true,
+    "engine_rs": {
+      "covered": 236,
+      "total": 237,
+      "percent": 99.57805907172997,
+      "threshold_percent": 99.0,
+      "threshold_passed": true
+    },
+    "branch_coverage": "unavailable in the stable Rust 1.79.0 coverage export; zero branch counters do not indicate branch coverage"
+  },
+  "files": {
+    "book.rs": {"covered": 133, "total": 133, "percent": 100.0},
+    "config.rs": {"covered": 15, "total": 15, "percent": 100.0},
+    "decimal.rs": {"covered": 206, "total": 207, "percent": 99.51690821256038},
+    "engine.rs": {"covered": 236, "total": 237, "percent": 99.57805907172997},
+    "events.rs": {"covered": 6, "total": 6, "percent": 100.0},
+    "execution.rs": {"covered": 142, "total": 147, "percent": 96.5986394557823},
+    "strategy.rs": {"covered": 18, "total": 18, "percent": 100.0}
+  },
+  "source_scope": "all production Rust modules in crates/core/src; lib.rs and model.rs have no executable lines in this build",
+  "excluded_from_report": {
+    "test_source_regex": "tests\\.rs",
+    "production_source_files": "none"
+  },
+  "tests": {"passed": 35, "failed": 0},
+  "command": "PYO3_PYTHON=/opt/homebrew/bin/python3.12 cargo llvm-cov -p backteste-rs-core --locked --summary-only --ignore-filename-regex 'tests\\.rs'",
+  "threshold_command": "PYO3_PYTHON=/opt/homebrew/bin/python3.12 cargo llvm-cov -p backteste-rs-core --locked --summary-only --fail-under-lines 99 --ignore-filename-regex 'tests\\.rs'",
+  "threshold_command_result": "passed: total line coverage 99.08%; engine.rs is 99.58%",
+  "toolchain": {
+    "rustc": "1.79.0 (129f3b996 2024-06-10)",
+    "llvm": "18.1.7-rust-1.79.0-stable",
+    "cargo_llvm_cov": "0.6.15",
+    "host": "aarch64-apple-darwin"
+  },
+  "source_digest": {
+    "algorithm": "SHA-256",
+    "input": "all Rust source files under crates/core/src, sorted by path; shasum output stream hashed with shasum -a 256",
+    "value": "e8bf37db9615dec397b2f61644852803fae736b3d4bdb1a80e038493d6f88f6e"
+  },
+  "artifacts": {
+    "llvm_json": "docs/coverage/core-coverage.json",
+    "lcov": "docs/coverage/core-coverage.lcov"
+  }
+}

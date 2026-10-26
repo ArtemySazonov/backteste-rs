@@ -129,6 +129,11 @@ fn pow10(scale: u32) -> Result<i128, DecimalError> {
         v.checked_mul(10).ok_or(DecimalError::Overflow)
     })
 }
+
+#[cfg(test)]
+#[path = "tests/decimal_invariants.rs"]
+mod invariant_tests;
+
 impl FromStr for Decimal {
     type Err = DecimalError;
     fn from_str(text: &str) -> Result<Self, Self::Err> {
