@@ -14,6 +14,16 @@
 - Use [docs/core.md](docs/core.md), [docs/moex-format.md](docs/moex-format.md), and [docs/moex-parser.md](docs/moex-parser.md) for canonical contracts.
 - `Cargo.lock` is committed for reproducible CI and wheel builds. It does not pin downstream Rust consumers.
 
+## Documentation index
+
+- Start with [docs/README.md](docs/README.md) for the documentation map and scope.
+- Use [docs/architecture.md](docs/architecture.md) for ownership, replay flow, and event boundaries.
+- Use [docs/execution.md](docs/execution.md) for fills, cash, fees, impact, and limits.
+- Use [docs/rust-api.md](docs/rust-api.md) for the Rust API and [docs/python.md](docs/python.md) for Python usage.
+- Use [docs/operations.md](docs/operations.md) for operation, validation, and troubleshooting guidance.
+- Use [docs/core.md](docs/core.md), [docs/moex-format.md](docs/moex-format.md), and [docs/moex-parser.md](docs/moex-parser.md) for canonical contracts.
+- Use [docs/release.md](docs/release.md), [docs/coverage.md](docs/coverage.md), [docs/plan-conformance.md](docs/plan-conformance.md), and [docs/ai-development.md](docs/ai-development.md) for release, evidence, conformance, and development records.
+
 ## Correctness
 
 - Use checked exact arithmetic. Do not replace decimal values with binary floating point.
