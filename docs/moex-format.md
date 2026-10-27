@@ -25,7 +25,7 @@ Blank trailing CSV fields are expected for non-trade rows. In the source sample,
 
 ## Replay and book rules
 
-Read rows in physical file order. `NO` and `TIME` are data fields, not permission to reorder events. The sample includes many equal timestamps and action rows whose `NO` values are not consecutive within a multi-instrument subsequence. The sources do not state a tie-break guarantee, clock domain, date rollover encoding, or whether records can arrive late. A replay must expose source order as the deterministic tie-break and must not claim exchange chronology beyond the file.
+Read rows in physical file order. `NO` and `TIME` are data fields, not permission to reorder events. The sample includes many equal timestamps and action rows whose `NO` values are not consecutive within a multi-instrument subsequence. The core rejects a decreasing `TIME` value and accepts equal timestamps; source order remains the deterministic tie-break for equal times. The sources do not state a clock domain, date rollover encoding, or whether records can arrive late. A replay must not claim exchange chronology beyond the file.
 
 Maintain a separate visible order book per `SECCODE`, keyed by side and `ORDERNO`. Action 1 inserts the specified visible quantity. Action 0 removes the order; its `VOLUME` is the remaining visible quantity, not the amount canceled. Action 2 reduces the referenced order by the trade quantity in `VOLUME`; a paired opposite-side record describes the other order in the same trade. Reject unknown-order updates, overfills, conflicting repeated adds, invalid side, negative quantity, and malformed trade pairs unless a later approved policy says otherwise. Do not infer hidden quantity, queue priority, partial-fill rules beyond these observed updates, or auction behavior.
 
@@ -37,9 +37,9 @@ For each input row, the provider first validates and applies its historical even
 
 Historical depth is immutable with respect to simulated strategy orders. Simulated market orders sweep a private, consumable liquidity view initialized from currently visible opposite-side depth. Record each fill, exact-decimal VWAP, unfilled remainder, fee, and impact proxy. A consumed level is not available for another simulated order until a subsequent historical event changes that level; do not repeatedly reuse unchanged historical liquidity. This is a simulator policy, not a claim about exchange matching. Fee schedules, impact formula, price tick, lot size, and instrument currency metadata require explicit configuration; they are not supplied by these PDFs or this sample. Multi-instrument positions share one RUB cash ledger as a requested product rule; conversion and non-RUB settlement are out of scope until configured.
 
-## Frozen proposed Rust API (provider-neutral)
+## Current provider-neutral Rust API
 
-These names and semantics are the implementation contract for the next workstream. Keep parsing, replay, book, execution, and strategy evaluation in Rust. Python configures and reads the engine through PyO3; no per-event Python callback is permitted.
+These names and semantics describe the implemented provider-neutral API. Keep parsing, replay, book, execution, and strategy evaluation in Rust. Python configures and reads the engine through PyO3; no per-event Python callback is permitted.
 
 ```rust
 pub struct InstrumentId(pub String);

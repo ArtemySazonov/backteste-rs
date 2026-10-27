@@ -10,6 +10,8 @@ public classes are `Strategy`, `BacktestConfig`, `IssInstrumentMetadata`, `Marke
 `BacktestEngine`, `Fill`, `ExecutionReport`, and `RunReport`.
 
 ## Install and run
+See [the documentation package](docs/README.md) for architecture, execution, API, Python, and operations guides.
+
 
 Build and install the extension in the active Python environment with maturin:
 
