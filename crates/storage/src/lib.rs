@@ -1,6 +1,9 @@
 //! Transactional result directories. Only completed runs are visible at the
 //! requested destination. Parquet writers and Arrow batches never span days.
+pub mod alternative;
+pub mod history;
 pub mod pipeline;
+pub mod session;
 mod table;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +26,7 @@ pub struct Output<'a> {
     equity: Table<'a>,
     positions: Table<'a>,
     order_id: u64,
+    quote_only: bool,
     destination: PathBuf,
     // Drop open writers before cleaning up the staging directory.
     stage: TempDir,
@@ -55,6 +59,7 @@ impl<'a> Output<'a> {
             equity: Table::new("equity", batch_size),
             positions: Table::new("positions", batch_size),
             order_id: 0,
+            quote_only: false,
             destination,
             stage,
             poisoned: false,
@@ -170,6 +175,24 @@ impl ResultSink for Output<'_> {
             }));
             let report = result.ok();
             let rejection = result.err().map(|e| format!("{e:?}"));
+            if out.quote_only {
+                return out.orders.push(
+                    seq,
+                    micros,
+                    Some(&order.instrument),
+                    [
+                        ("order_id", order_id),
+                        ("side", side),
+                        ("quantity", UInt(order.quantity)),
+                        ("limit_price", Money(limit)),
+                        (
+                            "executed_volume",
+                            UInt(report.map_or(0, ExecutionReport::executed_volume)),
+                        ),
+                        ("vwap", Money(report.and_then(|r| r.vwap))),
+                    ],
+                );
+            }
             out.orders.push(
                 seq,
                 micros,
@@ -179,6 +202,10 @@ impl ResultSink for Output<'_> {
                     ("side", side),
                     ("quantity", UInt(order.quantity)),
                     ("limit_price", Money(limit)),
+                    (
+                        "executed_volume",
+                        UInt(report.map_or(0, ExecutionReport::executed_volume)),
+                    ),
                     (
                         "remainder",
                         UInt(report.map_or(order.quantity, |r| r.remainder)),

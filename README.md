@@ -16,9 +16,17 @@ python examples/two_days.py
 
 [The self-contained example](examples/two_days.py) generates two synthetic sessions in reverse order, buys two units at 100 on day one and sells at 103 on day two. It checks final equity of 1006 RUB and exports a separate Python feature.
 
+## Paper execution and alternative histories
+
+Backtests read visible liquidity without changing it. Two identical requests against unchanged depth see the same order book. Use `quote_only=True` in `BacktestConfig` to log VWAP and executed volume without accounting or risk checks. The default keeps a paper portfolio.
+
+Use `engine.load_until(paths, date, cutoff)` to reconstruct one point in a session. Use the separate offline `AlternativeHistory` matcher to replace subsequent activity with market, resting limit and cancel commands and write a replayable Parquet order log.
+
+[API guide](docs/alternative-history.md) · [Runnable example](examples/alternative_history.py)
+
 ## Backtest your archives
 
-Supply a sequence of ZIP paths or dated plain files. Each member must be named `OrderLogYYYYMMDD.txt`, `OrderLogYYYYMMDD.csv` or `OrderLogYYYYMMDD`. Safe subdirectories are allowed. Each date must occur exactly once across all inputs. Choose a new output directory for each run.
+Supply ZIP paths, dated plain files or generated Parquet histories. Each member must be named `OrderLogYYYYMMDD.txt`, `OrderLogYYYYMMDD.csv` or `OrderLogYYYYMMDD`. Safe subdirectories are allowed. Each date must occur exactly once across all inputs. Choose a new output directory for each run.
 
 ```python
 from pathlib import Path
@@ -70,7 +78,7 @@ Callbacks receive PyArrow RecordBatches via the Arrow C interface. Return a dict
 
 | Table | Contents |
 | --- | --- |
-| orders | One row per request, including rejected and unfilled orders |
+| orders | VWAP and executed_volume per request, including rejected and unfilled orders |
 | fills | Per-price executions joined to orders by order_id |
 | positions | End-of-session units and average cost per configured symbol |
 | equity | Account values at strategy observations and session close |

@@ -51,12 +51,14 @@ pub struct ExecutionReportPy {
     fills: Vec<FillPy>,
     vwap: Option<String>,
     remainder: u64,
+    executed_volume: u64,
     fees: String,
     impact_proxy: String,
 }
 impl From<ExecutionReport> for ExecutionReportPy {
     fn from(report: ExecutionReport) -> Self {
         Self {
+            executed_volume: report.executed_volume(),
             fills: report
                 .fills
                 .into_iter()

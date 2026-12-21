@@ -7,3 +7,7 @@ For multi-day inputs, construct a fresh engine and call `run_archives(paths, out
 Use `calculate_features` for feature-only export. In combined runs, `BacktestConfig` controls all replay limits. `FeatureConfig` controls columns, depth, sampling and output batch size. Standalone feature export uses its own configured replay limits.
 
 Rust callers can continue using the original strategy factory. New strategies should implement `NativeStrategy` with a borrowed observation. Level now includes `order_count`. Review exhaustive matches for new error variants. The completed trade limit reserves a slot on the first leg. Strategy risk failures are visible in reports and other execution failures abort replay. Use a fresh engine after any replay error.
+
+## Paper fill behavior change
+
+Earlier builds consumed a private copy of depth. Paper orders now see all visible historical volume until the next market update. Remove any nonzero `impact_per_unit`. Existing impact fields return zero. Compare `executed_volume` and `vwap` on reports or in the orders table. For a request with no account effects use `quote_market_order` or configure `quote_only=True` for a full run. Use [AlternativeHistory](alternative-history.md) for experiments where one order must affect the next.

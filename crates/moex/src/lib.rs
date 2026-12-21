@@ -10,7 +10,7 @@ use backteste_rs_core::{
 use csv_core::{ReadRecordResult, Reader};
 
 mod sessions;
-pub use sessions::{discover, Session};
+pub use sessions::{discover, validate_date, Session};
 
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 
@@ -36,6 +36,7 @@ pub struct MoexEventSource<R> {
     next_sequence: u64,
     ended: bool,
     failed: Option<FeedError>,
+    cutoff_micros: Option<u64>,
 }
 
 impl<R: Read> MoexEventSource<R> {
@@ -49,6 +50,7 @@ impl<R: Read> MoexEventSource<R> {
             next_sequence: 1,
             ended: false,
             failed: None,
+            cutoff_micros: None,
         };
         let header = source.read_record().map_err(|e| format!("header: {e}"))?;
         if header != Some(HEADER) {
@@ -144,11 +146,23 @@ impl<R: Read> EventSource for MoexEventSource<R> {
 impl<R: Read> MoexEventSource<R> {
     fn decode_event(&mut self) -> Result<Option<OrderEvent>, FeedError> {
         let sequence = self.next_sequence;
+        let cutoff = self.cutoff_micros;
         let Some(record) = self.read_record()? else {
             return Ok(None);
         };
-        let event = parse_record(&record, sequence)
-            .map_err(|message| FeedError(format!("line {}: {message}", self.line)))?;
+        let parsed = parse_timestamp(record[3].trim()).and_then(|time| {
+            if cutoff.is_some_and(|until| time.micros_since_midnight > until) {
+                Ok(None)
+            } else {
+                parse_record(&record, sequence, time).map(Some)
+            }
+        });
+        let Some(event) =
+            parsed.map_err(|message| FeedError(format!("line {}: {message}", self.line)))?
+        else {
+            self.ended = true;
+            return Ok(None);
+        };
         self.next_sequence = sequence
             .checked_add(1)
             .ok_or_else(|| FeedError(format!("line {}: record sequence overflow", self.line)))?;
@@ -156,7 +170,11 @@ impl<R: Read> MoexEventSource<R> {
     }
 }
 
-fn parse_record(record: &[&str; HEADER.len()], sequence: u64) -> Result<OrderEvent, String> {
+fn parse_record(
+    record: &[&str; HEADER.len()],
+    sequence: u64,
+    timestamp: Timestamp,
+) -> Result<OrderEvent, String> {
     let field = |index: usize| record[index].trim();
     let _source_no = parse_u64(field(0), "NO")?;
     let instrument = field(1);
@@ -168,7 +186,6 @@ fn parse_record(record: &[&str; HEADER.len()], sequence: u64) -> Result<OrderEve
         "S" => Side::Sell,
         value => return Err(format!("invalid BUYSELL '{value}'")),
     };
-    let timestamp = parse_timestamp(field(3))?;
     let order_id = OrderId(parse_u64(field(4), "ORDERNO")?);
     let action = match field(5) {
         "0" => OrderAction::Cancel,
@@ -226,7 +243,7 @@ fn parse_u64(value: &str, name: &str) -> Result<u64, String> {
         .map_err(|e| format!("invalid {name} '{value}': {e}"))
 }
 
-fn parse_timestamp(raw: &str) -> Result<Timestamp, String> {
+pub fn parse_timestamp(raw: &str) -> Result<Timestamp, String> {
     if !raw.bytes().all(|byte| byte.is_ascii_digit()) || !(raw.len() == 9 || raw.len() == 12) {
         return Err(format!("TIME must contain 9 or 12 digits, got '{raw}'"));
     }

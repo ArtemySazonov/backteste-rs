@@ -30,6 +30,19 @@ impl Replay {
         Ok(replay)
     }
 
+    pub fn describe_error(&self, event: &OrderEvent, cause: RunError) -> String {
+        let remaining = self
+            .books
+            .get(&event.instrument)
+            .and_then(|b| b.remaining(event.side, event.order_id));
+        let show = |n: Option<u64>| n.map_or_else(|| "none".into(), |x| x.to_string());
+        format!(
+            "{cause:?}, sequence {}, instrument {}, {:?} order {}, trade {}, reported {}, remaining {}",
+            event.sequence.0,event.instrument.0,event.side,event.order_id.0,
+            show(event.trade_id.map(|t|t.0)),event.volume,show(remaining)
+        )
+    }
+
     pub fn ready(&self) -> bool {
         self.pending.is_empty()
     }

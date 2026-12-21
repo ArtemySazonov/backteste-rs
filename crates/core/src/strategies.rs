@@ -56,6 +56,7 @@ impl StrategyFactory {
 /// The borrowed view keeps strategy evaluation free of full-book copies.
 /// All strategies observe the same portfolio before any of their orders execute.
 pub struct Observation<'a> {
+    pub quote_only: bool,
     pub books: &'a HashMap<InstrumentId, Book>,
     pub positions: &'a HashMap<InstrumentId, u64>,
     pub cash: Decimal,
@@ -151,6 +152,7 @@ impl NativeStrategy for ImbalanceStrategy {
         let Some(side) = side else { return Ok(None) };
         let quantity = match side {
             Side::Buy => self.quantity,
+            Side::Sell if view.quote_only => self.quantity,
             Side::Sell => self.quantity.min(
                 view.positions
                     .get(&self.instrument)

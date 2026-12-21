@@ -1,5 +1,6 @@
 //! Thin PyO3 layer. Python only enters the analysis path for explicit batch transforms.
 mod config;
+mod history;
 mod reports;
 
 use arrow_array::RecordBatch;
@@ -7,6 +8,7 @@ use arrow_pyarrow::{FromPyArrow, ToPyArrow};
 use backteste_rs_core::*;
 use backteste_rs_moex::MoexEventSource;
 use backteste_rs_storage::pipeline::{self, ArchiveJob};
+use backteste_rs_storage::{history::HistoryReader, session};
 use config::*;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -206,10 +208,12 @@ impl BacktestEnginePy {
     fn run(&mut self, py: Python<'_>, path: PathBuf) -> PyResult<RunReportPy> {
         let engine = self.inner()?;
         py.detach(move || {
-            let source = MoexEventSource::from_path(&path)?;
-            let report = engine
-                .run(source)
-                .map_err(|e| format!("{}: {e:?}", path.display()))?;
+            let report = if session::is_history(&path) {
+                engine.run(HistoryReader::open(&path)?)
+            } else {
+                engine.run(MoexEventSource::from_path(&path)?)
+            }
+            .map_err(|e| format!("{}: {e:?}", path.display()))?;
             RunReportPy::plain(engine, report)
         })
         .map_err(runtime)
@@ -247,6 +251,26 @@ impl BacktestEnginePy {
             .map(Into::into)
             .ok_or_else(|| runtime("unknown instrument or unavailable book"))
     }
+    fn load_until(
+        &mut self,
+        py: Python<'_>,
+        paths: Vec<PathBuf>,
+        date: String,
+        cutoff: &str,
+    ) -> PyResult<u64> {
+        let time = history::micros(cutoff)?;
+        let engine = self.inner()?;
+        py.detach(move || session::load_until(engine, &paths, &date, time))
+            .map_err(runtime)
+    }
+
+    fn quote_market_order(&mut self, order: &MarketOrderPy) -> PyResult<ExecutionReportPy> {
+        self.inner()?
+            .quote_market_order(&order.build()?)
+            .map(Into::into)
+            .map_err(|e| runtime(format!("{e:?}")))
+    }
+
     fn submit_market_order(&mut self, order: &MarketOrderPy) -> PyResult<ExecutionReportPy> {
         self.inner()?
             .submit_market_order(order.build()?)
@@ -267,6 +291,8 @@ impl BacktestEnginePy {
 
 #[pymodule]
 fn backteste_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<history::HistoryPy>()?;
+    module.add_class::<history::CommandPy>()?;
     module.add_class::<Strategy>()?;
     module.add_class::<BacktestConfigPy>()?;
     module.add_class::<FeatureConfigPy>()?;

@@ -1,9 +1,14 @@
 //! Provider-neutral L3 replay, native signals and paper execution.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 pub mod backtest;
+mod branch;
+pub use branch::HistoryBranch;
 mod decimal;
 mod execution;
+pub use execution::quote;
+pub mod matching;
+pub use matching::*;
 pub mod features;
 pub mod orderbook;
 mod portfolio;
@@ -181,9 +186,6 @@ pub enum RunError {
     SeenTradeLimit,
     Poisoned,
 }
-
-type PriceLevels = BTreeMap<Decimal, u64>;
-type ShadowDepth = (PriceLevels, PriceLevels);
 
 #[cfg(test)]
 mod tests;

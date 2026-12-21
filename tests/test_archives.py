@@ -231,7 +231,7 @@ class ArchiveTests(unittest.TestCase):
             encoding="utf-8",
         )
         config = bt.BacktestConfig(
-            INSTRUMENTS, "1000", observation="each_record",
+            INSTRUMENTS, "2000", observation="each_record",
             strategies=[bt.Strategy("once_after_events", 1, "SBER", "sell", 1)],
         )
         engine = bt.BacktestEngine(config)
@@ -250,9 +250,16 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual([(f.price, f.quantity) for f in result.fills], [("100", 5), ("101", 4)])
         self.assertEqual(result.remainder, 1)
         self.assertEqual(result.vwap, "100.444444444444")
-        self.assertEqual(engine.submit_ioc_limit(buy, "101").remainder, 10)
+        repeated = engine.submit_ioc_limit(buy, "101")
+        self.assertEqual(repeated.remainder, 1)
+        self.assertEqual(repeated.executed_volume, 9)
+        self.assertEqual(repeated.vwap, result.vwap)
+        self.assertEqual([(f.price, f.quantity) for f in repeated.fills], [("100", 5), ("101", 4)])
+        self.assertEqual(repeated.impact_proxy, "0")
+        self.assertEqual([f.impact for f in repeated.fills], ["0", "0"])
         sell = bt.MarketOrder("SBER", "sell", 6)
         self.assertEqual(engine.submit_ioc_limit(sell, "100").remainder, 6)
+        self.assertEqual(engine.submit_ioc_limit(sell, "99").remainder, 0)
         self.assertEqual(engine.submit_ioc_limit(sell, "99").remainder, 0)
         after = engine.snapshot("SBER")
         self.assertEqual([level.visible for level in after.asks], [5, 4, 1])

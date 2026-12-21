@@ -29,6 +29,27 @@ fn event(
         trade_price: trade.map(|_| dec(price)),
     }
 }
+pub(crate) fn book_of(symbol: &str, bids: &[(&str, u64)], asks: &[(&str, u64)]) -> Book {
+    let mut book = Book::new();
+    let mut seq = 0;
+    for (side, rows) in [(Side::Buy, bids), (Side::Sell, asks)] {
+        for &(price, volume) in rows {
+            seq += 1;
+            book.apply(&event(
+                seq,
+                symbol,
+                side,
+                seq,
+                OrderAction::Add,
+                price,
+                volume,
+                None,
+            ))
+            .unwrap();
+        }
+    }
+    book
+}
 fn config(cash: &str) -> BacktestConfig {
     BacktestConfig {
         instruments: vec![InstrumentConfig {
@@ -137,7 +158,7 @@ fn cancel_removes_remaining_quantity_and_unknown_updates_fail() {
     );
 }
 #[test]
-fn execution_consumes_depth_and_accounts_for_fees() {
+fn repeated_paper_orders_reuse_depth_but_pay_fees_each_time() {
     let mut engine = BacktestEngine::new(config("100")).unwrap();
     engine
         .apply_event(event(
@@ -151,30 +172,26 @@ fn execution_consumes_depth_and_accounts_for_fees() {
             None,
         ))
         .unwrap();
-    let first = engine
-        .submit_market_order(MarketOrder {
-            instrument: InstrumentId("X".into()),
-            side: Side::Buy,
-            quantity: 3,
-        })
-        .unwrap();
+    let buy = MarketOrder {
+        instrument: InstrumentId("X".into()),
+        side: Side::Buy,
+        quantity: 3,
+    };
+    let before = engine.snapshot(&buy.instrument).unwrap();
+    let first = engine.submit_market_order(buy.clone()).unwrap();
     assert_eq!(first.fills[0].quantity, 2);
     assert_eq!(first.vwap, Some(dec("10")));
     assert_eq!(first.remainder, 1);
     assert_eq!(first.fees, dec("0.2"));
+    assert_eq!(first.impact_proxy, dec("0"));
     assert_eq!(engine.account().unwrap().cash(), dec("79.8"));
-    let second = engine
-        .submit_market_order(MarketOrder {
-            instrument: InstrumentId("X".into()),
-            side: Side::Buy,
-            quantity: 1,
-        })
-        .unwrap();
-    assert!(second.fills.is_empty());
-    assert_eq!(second.remainder, 1);
+    assert_eq!(engine.submit_market_order(buy.clone()), Ok(first));
+    assert_eq!(engine.account().unwrap().cash(), dec("59.6"));
+    assert_eq!(engine.account().unwrap().positions()[&buy.instrument], 4);
+    assert_eq!(engine.snapshot(&buy.instrument).unwrap(), before);
 }
 #[test]
-fn unrelated_price_change_does_not_restore_consumed_depth() {
+fn only_historical_updates_change_the_next_paper_fill() {
     let mut engine = BacktestEngine::new(config("1000")).unwrap();
     engine
         .apply_event(event(
@@ -188,38 +205,42 @@ fn unrelated_price_change_does_not_restore_consumed_depth() {
             None,
         ))
         .unwrap();
-    engine
-        .apply_event(event(
-            2,
-            "X",
-            Side::Sell,
-            2,
-            OrderAction::Add,
-            "11",
-            1,
-            None,
-        ))
-        .unwrap();
     let buy = MarketOrder {
         instrument: InstrumentId("X".into()),
         side: Side::Buy,
         quantity: 1,
     };
-    engine.submit_market_order(buy.clone()).unwrap();
+    let first = engine.submit_market_order(buy.clone()).unwrap();
+    assert_eq!(first.vwap, Some(dec("10")));
     engine
         .apply_event(event(
-            3,
+            2,
             "X",
             Side::Sell,
-            3,
+            2,
             OrderAction::Add,
             "11",
             1,
             None,
         ))
         .unwrap();
-    let next = engine.submit_market_order(buy).unwrap();
-    assert_eq!(next.fills[0].price, dec("11"));
+    assert_eq!(engine.submit_market_order(buy.clone()), Ok(first));
+    engine
+        .apply_event(event(
+            3,
+            "X",
+            Side::Sell,
+            1,
+            OrderAction::Cancel,
+            "10",
+            1,
+            None,
+        ))
+        .unwrap();
+    assert_eq!(
+        engine.submit_market_order(buy).unwrap().vwap,
+        Some(dec("11"))
+    );
 }
 #[test]
 fn completed_pair_boundary_waits_for_pair() {
@@ -566,4 +587,77 @@ fn invalid_pair_or_nonmonotonic_row_fails_without_exposing_a_book() {
         assert_eq!(engine.run(Source(rows)), Err(expected));
         assert!(engine.snapshot(&InstrumentId("X".into())).is_none());
     }
+}
+
+#[test]
+fn stateless_quote_ignores_risk_limits_and_leaves_the_account_unchanged() {
+    let mut cfg = config("0");
+    cfg.replay.max_execution_reports = 1;
+    let mut engine = BacktestEngine::new(cfg).unwrap();
+    engine
+        .apply_event(event(1, "X", Side::Buy, 1, OrderAction::Add, "9", 3, None))
+        .unwrap();
+    engine
+        .apply_event(event(
+            2,
+            "X",
+            Side::Sell,
+            2,
+            OrderAction::Add,
+            "10",
+            1,
+            None,
+        ))
+        .unwrap();
+    let before = engine.account().unwrap().metrics().unwrap();
+    for (side, expected, rejection) in [
+        (Side::Buy, 1, ExecutionError::InsufficientCash),
+        (Side::Sell, 3, ExecutionError::InsufficientPosition),
+    ] {
+        let request = MarketOrder {
+            instrument: InstrumentId("X".into()),
+            side,
+            quantity: 4,
+        };
+        let quote = engine.quote_market_order(&request).unwrap();
+        assert_eq!(quote.executed_volume(), expected);
+        assert_eq!(quote.fees, dec("0"));
+        assert_eq!(quote.impact_proxy, dec("0"));
+        assert_eq!(engine.quote_market_order(&request), Ok(quote));
+        assert_eq!(engine.submit_market_order(request), Err(rejection));
+    }
+    assert_eq!(engine.account().unwrap().metrics().unwrap(), before);
+    assert_eq!(engine.stats().executed, 0);
+}
+
+#[test]
+fn simultaneous_strategies_get_the_same_visible_liquidity() {
+    let mut cfg = config("1000");
+    cfg.strategies = vec![
+        StrategySpec {
+            kind: "once_after_events".into(),
+            after_events: 1,
+            instrument: InstrumentId("X".into()),
+            side: Side::Buy,
+            quantity: 3,
+        };
+        2
+    ];
+    let mut engine = BacktestEngine::new(cfg).unwrap();
+    let report = engine
+        .run(Source(vec![event(
+            1,
+            "X",
+            Side::Sell,
+            1,
+            OrderAction::Add,
+            "10",
+            2,
+            None,
+        )]))
+        .unwrap();
+    assert_eq!(report.executions.len(), 2);
+    assert_eq!(report.executions[0].executed_volume(), 2);
+    assert_eq!(report.executions[0], report.executions[1]);
+    assert_eq!(report.final_cash_rub, dec("959.6"));
 }

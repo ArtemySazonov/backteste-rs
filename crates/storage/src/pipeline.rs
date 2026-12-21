@@ -1,7 +1,7 @@
 //! Multi-session orchestration shared by Rust and the Python extension.
 use super::{Output, Transform};
+use crate::session::days;
 use backteste_rs_core::{BacktestEngine, FeatureConfig, Metrics, RunStats};
-use backteste_rs_moex::discover;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -33,15 +33,16 @@ pub fn run_archives<'a>(
     if transform.is_some() && job.features.is_none() {
         return Err("python_features requires feature configuration".into());
     }
-    let sessions = discover(job.paths)?;
+    let sessions = days(job.paths)?;
     let custom_features = transform.is_some();
     let mut out = Output::new(job.output_dir, job.batch_size, transform)?;
+    out.quote_only = engine.quote_only();
     let result = (|| {
         let mut sources = Vec::new();
         for session in sessions {
             out.start_day(&session.date)?;
             let before = engine.stats();
-            session.replay(|source| {
+            session.read(None, |source| {
                 engine
                     .run_session(source, &mut out, job.features)
                     .map_err(|e| format!("{e:?}"))
@@ -105,6 +106,7 @@ pub fn run_archives<'a>(
             })
         });
         out.finish(json!({
+            "mode": if engine.quote_only() {"quotes"} else if engine.account().is_some() {"paper"} else {"features"},
             "version": env!("CARGO_PKG_VERSION"),
             "sources": sources,
             "book_completeness": "UnknownStartup",

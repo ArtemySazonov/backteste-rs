@@ -1,5 +1,5 @@
 //! Single-instrument L3 ledger. All updates are source events. The backtester
-//! owns trade pairing and maintains simulated liquidity separately.
+//! owns trade pairing. Paper execution only borrows historical depth.
 use crate::{Decimal, EventSeq, InstrumentId, OrderAction, OrderEvent, OrderId, Side};
 use std::collections::{hash_map::Entry, BTreeMap, HashMap};
 

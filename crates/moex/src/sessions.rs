@@ -23,6 +23,17 @@ pub struct Session {
     crc32: Option<u32>,
 }
 
+pub fn validate_date(date: &str) -> Result<(), String> {
+    if date.len() != 8
+        || !date.bytes().all(|b| b.is_ascii_digit())
+        || date.starts_with("0000")
+        || NaiveDate::parse_from_str(date, "%Y%m%d").is_err()
+    {
+        return Err(format!("invalid YYYYMMDD session date: {date}"));
+    }
+    Ok(())
+}
+
 fn date_from_name(path: &Path) -> Result<String, String> {
     let stem = path
         .file_stem()
@@ -36,10 +47,7 @@ fn date_from_name(path: &Path) -> Result<String, String> {
     if !(path.extension().is_none()
         || ext.eq_ignore_ascii_case("csv")
         || ext.eq_ignore_ascii_case("txt"))
-        || date.len() != 8
-        || !date.bytes().all(|b| b.is_ascii_digit())
-        || date.starts_with("0000")
-        || NaiveDate::parse_from_str(date, "%Y%m%d").is_err()
+        || validate_date(date).is_err()
     {
         return Err(format!(
             "{}: expected OrderLogYYYYMMDD with a valid date and optional .txt or .csv",
@@ -222,6 +230,27 @@ impl Session {
         &self,
         f: impl FnOnce(&mut dyn EventSource) -> Result<T, String>,
     ) -> Result<T, String> {
+        self.read(None, f)
+    }
+
+    /// The inclusive prefix excludes the old future from the event stream.
+    /// Drain the rest as bytes so ZIP size and checksum checks still apply.
+    pub fn replay_through<T>(
+        &self,
+        cutoff_micros: u64,
+        f: impl FnOnce(&mut dyn EventSource) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if cutoff_micros >= 86_400_000_000 {
+            return Err("cutoff outside session day".into());
+        }
+        self.read(Some(cutoff_micros), f)
+    }
+
+    fn read<T>(
+        &self,
+        cutoff: Option<u64>,
+        f: impl FnOnce(&mut dyn EventSource) -> Result<T, String>,
+    ) -> Result<T, String> {
         let replay = || {
             let file = File::open(&self.path).map_err(|e| e.to_string())?;
             if let Some(name) = &self.member {
@@ -230,9 +259,9 @@ impl Session {
                 if member.size() != self.size || Some(member.crc32()) != self.crc32 {
                     return Err("ZIP member changed after discovery".into());
                 }
-                replay_reader(member, self.size, f)
+                replay_reader(member, self.size, cutoff, f)
             } else {
-                replay_reader(file, self.size, f)
+                replay_reader(file, self.size, cutoff, f)
             }
         };
         replay().map_err(|e| format!("{}: {e}", self.label()))
@@ -242,11 +271,13 @@ impl Session {
 fn replay_reader<T>(
     reader: impl Read,
     size: u64,
+    cutoff: Option<u64>,
     f: impl FnOnce(&mut dyn EventSource) -> Result<T, String>,
 ) -> Result<T, String> {
     // The extra byte distinguishes a true EOF from an understated size.
     let mut bounded = reader.take(size + 1);
     let mut source = MoexEventSource::from_reader(&mut bounded)?;
+    source.cutoff_micros = cutoff;
     let result = f(&mut source);
     if let Some(error) = source.failed {
         return Err(error.0);
@@ -257,6 +288,9 @@ fn replay_reader<T>(
     }
     let line = source.line;
     drop(source);
+    if cutoff.is_some() {
+        io::copy(&mut bounded, &mut io::sink()).map_err(|err| err.to_string())?;
+    }
     if bounded.limit() != 1 {
         return Err(format!(
             "line {line}: actual byte count differs from declared size {size}"

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 pub type Instruments = Vec<(String, u32, u32)>;
 
-fn instruments_from(specs: &Instruments) -> PyResult<Vec<InstrumentConfig>> {
+pub(super) fn instruments_from(specs: &Instruments) -> PyResult<Vec<InstrumentConfig>> {
     if specs.is_empty() {
         return Err(invalid("instruments and all caps must be positive"));
     }
@@ -100,6 +100,7 @@ impl Strategy {
 #[pyclass(name = "BacktestConfig", frozen)]
 pub struct BacktestConfigPy {
     config: BacktestConfig,
+    quote_only: bool,
     max_live_orders: usize,
     strategies: Vec<Strategy>,
 }
@@ -108,7 +109,7 @@ pub struct BacktestConfigPy {
 impl BacktestConfigPy {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(instruments,starting_cash_rub,fee_rate="0",impact_per_unit="0",pending_trade_pair_limit=100000,max_execution_reports=1000000,max_position=1000000000,observation="completed_trade_pair",strategies=Vec::new(),completed_trade_pair_limit=1000000,max_live_orders=5000000))]
+    #[pyo3(signature=(instruments,starting_cash_rub,fee_rate="0",impact_per_unit="0",pending_trade_pair_limit=100000,max_execution_reports=1000000,max_position=1000000000,observation="completed_trade_pair",strategies=Vec::new(),completed_trade_pair_limit=1000000,max_live_orders=5000000,*,quote_only=false))]
     fn new(
         instruments: Instruments,
         starting_cash_rub: &str,
@@ -121,6 +122,7 @@ impl BacktestConfigPy {
         strategies: Vec<Strategy>,
         completed_trade_pair_limit: usize,
         max_live_orders: usize,
+        quote_only: bool,
     ) -> PyResult<Self> {
         let instruments = instruments_from(&instruments)?;
         if pending_trade_pair_limit == 0
@@ -148,7 +150,12 @@ impl BacktestConfigPy {
         let starting_cash_rub = decimal(starting_cash_rub)?;
         let rate = decimal(fee_rate)?;
         let per_unit = decimal(impact_per_unit)?;
-        if [starting_cash_rub, rate, per_unit]
+        if per_unit != Decimal::default() {
+            return Err(invalid(
+                "paper trading does not support nonzero impact_per_unit",
+            ));
+        }
+        if [starting_cash_rub, rate]
             .iter()
             .any(|v| v.coefficient() < 0)
         {
@@ -165,6 +172,7 @@ impl BacktestConfigPy {
         };
         Ok(Self {
             max_live_orders,
+            quote_only,
             config: BacktestConfig {
                 instruments,
                 starting_cash_rub,
@@ -178,7 +186,12 @@ impl BacktestConfigPy {
 
 impl BacktestConfigPy {
     pub fn build(&self) -> PyResult<(BacktestEngine, Vec<Value>)> {
-        let mut engine = BacktestEngine::new(self.config.clone()).map_err(|e| invalid(e.0))?;
+        let mut engine = if self.quote_only {
+            BacktestEngine::quotes(self.config.clone())
+        } else {
+            BacktestEngine::new(self.config.clone())
+        }
+        .map_err(|e| invalid(e.0))?;
         engine
             .set_max_live_orders(self.max_live_orders)
             .map_err(|e| invalid(e.0))?;

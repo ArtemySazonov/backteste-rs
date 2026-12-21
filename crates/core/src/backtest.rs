@@ -41,8 +41,8 @@ pub struct RunStats {
 pub struct BacktestEngine {
     config: BacktestConfig,
     replay: Replay,
-    liquidity: HashMap<InstrumentId, ShadowDepth>,
     portfolio: Option<Portfolio>,
+    quote_only: bool,
     strategies: Vec<Box<dyn NativeStrategy>>,
     executions: Vec<ExecutionReport>,
     rejections: Vec<(u64, MarketOrder, ExecutionError)>,
@@ -57,7 +57,17 @@ impl BacktestEngine {
         Self::build(config, Some(portfolio))
     }
 
-    /// The feature path skips the shadow book, portfolio and strategy evaluation.
+    /// Evaluate each request independently with no fees or risk checks.
+    pub fn quotes(config: BacktestConfig) -> Result<Self, ConfigError> {
+        let mut engine = Self::new(config)?;
+        engine.quote_only = true;
+        Ok(engine)
+    }
+    pub fn quote_only(&self) -> bool {
+        self.quote_only
+    }
+
+    /// The feature path skips the portfolio and strategy evaluation.
     pub fn features_only(
         instruments: Vec<InstrumentConfig>,
         replay: ReplayConfig,
@@ -81,7 +91,7 @@ impl BacktestEngine {
             || cfg.max_execution_reports == 0
             || cfg.max_position == 0
             || cfg.fee_schedule.rate.coefficient() < 0
-            || cfg.impact.per_unit.coefficient() < 0
+            || cfg.impact.per_unit.coefficient() != 0
             || config.starting_cash_rub.coefficient() < 0
         {
             return Err(ConfigError(
@@ -92,8 +102,8 @@ impl BacktestEngine {
         let mut engine = Self {
             config,
             replay,
-            liquidity: HashMap::new(),
             portfolio,
+            quote_only: false,
             strategies: vec![],
             executions: vec![],
             rejections: vec![],
@@ -166,6 +176,22 @@ impl BacktestEngine {
             .map(|book| book.snapshot_depth(id.clone(), BookCompleteness::UnknownStartup, depth))
     }
 
+    /// Stateless paper quote. No portfolio, risk or liquidity changes.
+    pub fn quote_market_order(
+        &self,
+        order: &MarketOrder,
+    ) -> Result<ExecutionReport, ExecutionError> {
+        if self.poisoned || !self.replay.ready() {
+            return Err(ExecutionError::Unavailable);
+        }
+        let book = self
+            .replay
+            .books
+            .get(&order.instrument)
+            .ok_or(ExecutionError::UnknownInstrument)?;
+        quote(order, None, book)
+    }
+
     pub fn submit_market_order(
         &mut self,
         order: MarketOrder,
@@ -203,15 +229,19 @@ impl BacktestEngine {
         {
             return Err(ExecutionError::ReportLimit);
         }
-        if !self.replay.books.contains_key(&order.instrument) {
-            return Err(ExecutionError::UnknownInstrument);
-        }
-        let depth = self.liquidity.entry(order.instrument.clone()).or_default();
-        let result = self
-            .portfolio
-            .as_mut()
-            .ok_or(ExecutionError::Unavailable)?
-            .execute(order, limit, depth, &self.config.replay)?;
+        let book = self
+            .replay
+            .books
+            .get(&order.instrument)
+            .ok_or(ExecutionError::UnknownInstrument)?;
+        let result = if self.quote_only {
+            quote(order, limit, book)?
+        } else {
+            self.portfolio
+                .as_mut()
+                .ok_or(ExecutionError::Unavailable)?
+                .execute(order, limit, book, &self.config.replay)?
+        };
         self.stats.executed += 1;
         Ok(result)
     }
@@ -225,26 +255,8 @@ impl BacktestEngine {
             .event_count
             .checked_add(1)
             .ok_or(RunError::Book(BookError::Overflow))?;
-        if let Some(portfolio) = &mut self.portfolio {
-            let book = &self.replay.books[&e.instrument];
-            let shadow = match self.liquidity.get_mut(&e.instrument) {
-                Some(depth) => depth,
-                None => self.liquidity.entry(e.instrument.clone()).or_default(),
-            };
-            let (historical, simulated) = match e.side {
-                Side::Buy => (&book.bids, &mut shadow.0),
-                Side::Sell => (&book.asks, &mut shadow.1),
-            };
-            // Only a touched price level can replenish simulated liquidity.
-            match historical.get(&e.price) {
-                Some(qty) => {
-                    simulated.insert(e.price, *qty);
-                }
-                None => {
-                    simulated.remove(&e.price);
-                }
-            }
-            if completed {
+        if completed && !self.quote_only {
+            if let Some(portfolio) = &mut self.portfolio {
                 portfolio
                     .mark(&e.instrument, e.trade_price.ok_or(RunError::InvalidTrade)?)
                     .map_err(RunError::Execution)?;
@@ -266,6 +278,7 @@ impl BacktestEngine {
         let micros = self.replay.micros;
         let view = Observation {
             books: &self.replay.books,
+            quote_only: self.quote_only,
             positions: portfolio.positions(),
             cash: portfolio.cash(),
             event_count: seq,
@@ -302,8 +315,10 @@ impl BacktestEngine {
                 Err(error) => return Err(RunError::Execution(error)),
             }
         }
-        if let Some(out) = sink.as_deref_mut() {
-            self.write_equity(out)?;
+        if !self.quote_only {
+            if let Some(out) = sink.as_deref_mut() {
+                self.write_equity(out)?;
+            }
         }
         Ok(())
     }
@@ -318,6 +333,31 @@ impl BacktestEngine {
             .map_err(RunError::Output)?;
         }
         Ok(())
+    }
+
+    /// Reconstruct market state from an already time-bounded source. No
+    /// strategy callbacks, portfolio executions or feature output are run.
+    pub fn load_state(&mut self, source: &mut dyn EventSource) -> Result<u64, RunError> {
+        if self.poisoned {
+            return Err(RunError::Poisoned);
+        }
+        if self.stats != RunStats::default() {
+            return Err(RunError::Config(ConfigError(
+                "load_state requires a fresh engine".into(),
+            )));
+        }
+        self.poisoned = true;
+        while let Some(event) = source.next_event().map_err(RunError::Feed)? {
+            if !self.replay.books.contains_key(&event.instrument) {
+                self.stats.skipped += 1;
+                continue;
+            }
+            self.apply(&event)
+                .map_err(|e| RunError::Source(self.replay.describe_error(&event, e)))?;
+        }
+        self.replay.finish()?;
+        self.poisoned = false;
+        Ok(self.stats.event_count)
     }
 
     pub fn run<S: EventSource>(&mut self, mut source: S) -> Result<RunReport, RunError> {
@@ -352,7 +392,6 @@ impl BacktestEngine {
         }
         self.replay.finish()?;
         self.replay = Replay::new(&self.config.instruments).map_err(RunError::Config)?;
-        self.liquidity.clear();
         self.process::<F>(source, Some(sink), features, true)
     }
 
@@ -369,20 +408,6 @@ impl BacktestEngine {
         let result = self.consume::<F>(source, sink, features, filter);
         self.poisoned = result.is_err();
         result
-    }
-
-    fn source_error(&self, event: &OrderEvent, cause: RunError) -> RunError {
-        let remaining = self
-            .replay
-            .books
-            .get(&event.instrument)
-            .and_then(|b| b.remaining(event.side, event.order_id));
-        let show = |n: Option<u64>| n.map_or_else(|| "none".into(), |x| x.to_string());
-        RunError::Source(format!(
-            "{cause:?}, sequence {}, instrument {}, {:?} order {}, trade {}, reported {}, remaining {}",
-            event.sequence.0,event.instrument.0,event.side,event.order_id.0,
-            show(event.trade_id.map(|t|t.0)),event.volume,show(remaining)
-        ))
     }
 
     fn consume<F: FeatureCalculator>(
@@ -408,7 +433,7 @@ impl BacktestEngine {
             }
             let completed = self.apply(&e).map_err(|error| {
                 if filter {
-                    self.source_error(&e, error)
+                    RunError::Source(self.replay.describe_error(&e, error))
                 } else {
                     error
                 }
@@ -443,6 +468,9 @@ impl BacktestEngine {
             }
         }
         self.replay.finish()?;
+        if self.quote_only {
+            return Ok(());
+        }
         if let (Some(out), Some(portfolio)) = (sink, &self.portfolio) {
             if last_equity != Some(self.stats.event_count) {
                 self.write_equity(out)?;

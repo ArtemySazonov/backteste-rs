@@ -3,10 +3,9 @@
 
 use std::collections::HashMap;
 
-use crate::execution::{consume, sweep, PRECISION};
+use crate::execution::{sweep, PRECISION};
 use crate::{
-    Decimal, ExecutionError, ExecutionReport, InstrumentId, MarketOrder, ReplayConfig, ShadowDepth,
-    Side,
+    Book, Decimal, ExecutionError, ExecutionReport, InstrumentId, MarketOrder, ReplayConfig, Side,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,7 +94,7 @@ impl Portfolio {
     }
 
     /// Update a local copy first so an arithmetic error cannot partially change
-    /// the account or consume shadow depth.
+    /// the account.
     fn revalue(&self, next: &mut Metrics, delta: Decimal) -> Result<Decimal, ExecutionError> {
         next.equity = self.metrics.equity.checked_add(delta)?;
         let pnl = next.equity.checked_sub(self.initial)?;
@@ -146,12 +145,12 @@ impl Portfolio {
     }
 
     /// Execute a market order or an inclusive IOC limit. All risk and decimal
-    /// checks complete before any change to the portfolio or shadow liquidity.
+    /// checks complete before updating the portfolio. The book stays read-only.
     pub fn execute(
         &mut self,
         order: &MarketOrder,
         limit: Option<Decimal>,
-        depth: &mut ShadowDepth,
+        book: &Book,
         config: &ReplayConfig,
     ) -> Result<ExecutionReport, ExecutionError> {
         if order.quantity == 0 {
@@ -162,11 +161,7 @@ impl Portfolio {
         if order.side == Side::Sell && order.quantity > held {
             return Err(ExecutionError::InsufficientPosition);
         }
-        let levels = match order.side {
-            Side::Buy => &mut depth.1,
-            Side::Sell => &mut depth.0,
-        };
-        let (report, notional) = sweep(order, limit, levels, config)?;
+        let (report, notional) = sweep(order, limit, book, config.fee_schedule.rate)?;
         let Some(last) = report.fills.last() else {
             return Ok(report);
         };
@@ -220,7 +215,6 @@ impl Portfolio {
         self.peak = peak;
         self.metrics = next;
         self.positions.insert(id.clone(), quantity);
-        consume(levels, &report.fills);
         Ok(report)
     }
 }
@@ -228,7 +222,7 @@ impl Portfolio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PriceLevels;
+    use crate::tests::book_of;
 
     fn d(value: &str) -> Decimal {
         value.parse().unwrap()
@@ -242,11 +236,8 @@ mod tests {
         }
     }
 
-    fn depth(bid: &str, ask: &str, available: u64) -> ShadowDepth {
-        (
-            PriceLevels::from([(d(bid), available)]),
-            PriceLevels::from([(d(ask), available)]),
-        )
+    fn depth(bid: &str, ask: &str, available: u64) -> Book {
+        book_of("TEST", &[(bid, available)], &[(ask, available)])
     }
 
     #[test]
@@ -256,29 +247,31 @@ mod tests {
         cfg.fee_schedule.rate = d("0.01");
         cfg.impact.per_unit = d("0.4");
         let id = InstrumentId("TEST".into());
-        p.execute(&order(Side::Buy, 2), None, &mut depth("9", "10", 2), &cfg)
+        p.execute(&order(Side::Buy, 2), None, &depth("9", "10", 2), &cfg)
             .unwrap();
         assert_eq!(p.average_cost(&id), Some(d("10.1")));
         assert_eq!(p.metrics().unwrap().equity, d("999.8"));
         p.mark(&id, d("20")).unwrap();
-        p.execute(&order(Side::Buy, 1), None, &mut depth("18", "20", 1), &cfg)
+        p.execute(&order(Side::Buy, 1), None, &depth("18", "20", 1), &cfg)
             .unwrap();
         assert_eq!(p.average_cost(&id), Some(d("13.466666666666")));
         let report = p
             .execute(
                 &order(Side::Sell, 3),
                 Some(d("21")),
-                &mut depth("21", "22", 1),
+                &depth("21", "22", 1),
                 &cfg,
             )
             .unwrap();
         assert_eq!(report.remainder, 2);
+        assert_eq!(report.impact_proxy, d("0"));
+        assert!(report.fills.iter().all(|f| f.impact == d("0")));
         assert_eq!(p.positions()[&id], 2);
         let m = p.metrics().unwrap();
         assert_eq!(m.realized_pnl, d("7.323333333334"));
         assert_eq!(m.unrealized_pnl, d("13.066666666666"));
         assert_eq!(m.equity, d("1020.39"));
-        p.execute(&order(Side::Sell, 2), None, &mut depth("18", "20", 2), &cfg)
+        p.execute(&order(Side::Sell, 2), None, &depth("18", "20", 2), &cfg)
             .unwrap();
         let m = p.metrics().unwrap();
         assert_eq!(p.average_cost(&id), None);
@@ -294,11 +287,11 @@ mod tests {
     fn opening_fill_fallback_expires_on_close() {
         let mut p = Portfolio::new(d("100"));
         let cfg = ReplayConfig::default();
-        p.execute(&order(Side::Buy, 1), None, &mut depth("9", "10", 1), &cfg)
+        p.execute(&order(Side::Buy, 1), None, &depth("9", "10", 1), &cfg)
             .unwrap();
-        p.execute(&order(Side::Sell, 1), None, &mut depth("10", "11", 1), &cfg)
+        p.execute(&order(Side::Sell, 1), None, &depth("10", "11", 1), &cfg)
             .unwrap();
-        p.execute(&order(Side::Buy, 1), None, &mut depth("19", "20", 1), &cfg)
+        p.execute(&order(Side::Buy, 1), None, &depth("19", "20", 1), &cfg)
             .unwrap();
         assert_eq!(p.metrics().unwrap().equity, d("100"));
         assert_eq!(p.metrics().unwrap().max_drawdown, d("0"));
@@ -313,11 +306,15 @@ mod tests {
             instrument: InstrumentId("OTHER".into()),
             ..first.clone()
         };
-        p.execute(&first, None, &mut depth("9", "10", 2), &cfg)
-            .unwrap();
+        p.execute(&first, None, &depth("9", "10", 2), &cfg).unwrap();
         p.mark(&second.instrument, d("20")).unwrap();
-        p.execute(&second, None, &mut depth("15", "20", 2), &cfg)
-            .unwrap();
+        p.execute(
+            &second,
+            None,
+            &book_of("OTHER", &[("15", 2)], &[("20", 2)]),
+            &cfg,
+        )
+        .unwrap();
         assert_eq!(p.cash(), d("40"));
         p.mark(&first.instrument, d("20")).unwrap();
         assert_eq!(p.metrics().unwrap().equity, d("120"));
@@ -333,16 +330,15 @@ mod tests {
     fn rejected_or_overflowed_order_preserves_ledger_and_depth() {
         let mut p = Portfolio::new(d("100"));
         let cfg = ReplayConfig::default();
-        let mut levels = depth("10", "20", 10);
-        let original = levels.clone();
+        let book = depth("10", "20", 10);
         let before = p.metrics().unwrap();
         for (request, reason) in [
             (order(Side::Sell, 1), ExecutionError::InsufficientPosition),
             (order(Side::Buy, 6), ExecutionError::InsufficientCash),
             (order(Side::Buy, 0), ExecutionError::InvalidQuantity),
         ] {
-            assert_eq!(p.execute(&request, None, &mut levels, &cfg), Err(reason));
-            assert_eq!(levels, original);
+            assert_eq!(p.execute(&request, None, &book, &cfg), Err(reason));
+            assert_eq!(book.best_ask().unwrap().visible, 10);
             assert_eq!(p.metrics().unwrap(), before);
             assert!(p.positions().is_empty());
         }
@@ -350,13 +346,13 @@ mod tests {
         let buy = order(Side::Buy, 2);
         p.mark(&buy.instrument, huge).unwrap();
         assert_eq!(
-            p.execute(&buy, None, &mut levels, &cfg),
+            p.execute(&buy, None, &book, &cfg),
             Err(ExecutionError::Overflow)
         );
-        assert_eq!(levels, original);
+        assert_eq!(book.best_ask().unwrap().visible, 10);
         assert_eq!(p.metrics().unwrap(), before);
         p.mark(&buy.instrument, d("20")).unwrap();
-        p.execute(&buy, None, &mut levels, &cfg).unwrap();
+        p.execute(&buy, None, &book, &cfg).unwrap();
         let before_mark = p.metrics().unwrap();
         assert_eq!(p.mark(&buy.instrument, huge), Err(ExecutionError::Overflow));
         assert_eq!(p.metrics().unwrap(), before_mark);
