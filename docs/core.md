@@ -1,29 +1,55 @@
-# Rust Core
+# Engine architecture and simulation rules
 
-The `backteste-rs-core` crate provides exact decimal values, the provider-neutral event API, visible books, a bounded trade-pair replay engine, native strategy support, and deterministic market-order execution. The crate has no Python callbacks or external runtime dependencies. The sibling `backteste-rs-moex` crate provides the CSV `EventSource` adapter.
+## Components
 
-## Event and book API
+| Crate | Responsibility |
+| --- | --- |
+| backteste-rs-core | Decimal math, typed events, order books, replay, execution, portfolio, native strategies and feature calculators |
+| backteste-rs-moex | Session discovery and streaming MOEX parsing |
+| backteste-rs-storage | Multi-day orchestration, bounded Arrow batches and transactional Parquet output |
+| backteste-rs-python | PyO3 classes, validation, GIL management and optional Arrow transforms |
 
-`OrderEvent` contains `sequence: EventSeq`, `instrument: InstrumentId`, `side: Side`, `timestamp: Timestamp`, `order_id: OrderId`, `action: OrderAction`, `price: Decimal`, `volume: u64`, `trade_id: Option<TradeId>`, and `trade_price: Option<Decimal>`. `EventSource::next_event` returns `Result<Option<OrderEvent>, FeedError>`. Parser errors can construct `FeedError` from either `String` or `&str`.
+Implement `EventSource` to supply a new feed. The provider owns decoding and assigns increasing physical record sequences. The core has no Python, CSV or Parquet dependency. Use `BacktestEngine::run_session` with a `ResultSink` for streamed results or `storage::pipeline::run_archives` for the dated MOEX workflow. A failed sink aborts replay. The storage layer stages files in the destination's parent and renames the directory only after all tables and the summary finish. A hard process kill can leave a hidden staging directory.
 
-Books are isolated by instrument and order ID. Add events insert visible quantity. Cancel events remove the full remaining quantity declared by the feed. Trade events reduce visible quantity by executed volume. Unknown orders, duplicate adds, invalid quantities, overfills, and non-increasing sequence values fail. Snapshots report `UnknownStartup`; replay does not imply a verified opening book.
+## L3 book and observation boundaries
 
-The bundled `OrderLog20200218.txt` does not pass strict order-quantity replay. The first observed failure is physical CSV line 58,214 (`NO=58213`): NVTK sell order 57752 was added for 100 at line 58,111 (`NO=58110`), then traded for 4 at line 58,149 (`NO=58148`), leaving 96. Its next trade row at line 58,214 reports volume 996, paired with the NVTK buy row at line 58,213 (`NO=58212`) for trade 3097383901 at 1098.8. The sell-side quantity exceeds the tracked remainder. Core rejects this overfill. The source contract does not explain the discrepancy; this observation does not establish whether the row is corrupt or depends on unavailable prior state. Do not relax overfill checks or claim a successful full-log replay without an approved feed interpretation.
+`OrderBook::apply` updates a single historical order. Each instrument has a hash map keyed by side and order ID, ordered price maps and per-level counts. Adds, trades and cancels update aggregate depth in logarithmic time in the number of price levels. A cancel must match the remaining quantity. Both trade and cancel rows must reference the original order price. Zero-price historical orders are tracked and appear in snapshots, but cannot supply liquidity or set quotes. Opening completeness remains `UnknownStartup`.
 
-Trade rows pair by `(instrument, trade_id)`. The pending map has the configured `pending_trade_pair_limit`; a cap breach or unmatched end-of-input fails the run. The two rows must have opposite sides, equal volume, and equal trade price. No strategy observes any instrument while any pair is pending. Once the pair completes and no other pair remains pending, both book updates apply before observation. This global gate avoids cross-instrument lookahead; it is an engine policy, not an exchange guarantee.
+The replay engine handles trades by (instrument, trade ID). It checks side, quantity and trade price and reserves a completed-ID slot before accepting a first leg. Ledger changes follow physical row order. No strategy, feature row, external order or snapshot can observe a partially reconciled pair. An unfinished pair at EOF aborts the day. Decreasing intraday time or non-increasing sequence also fails. Timestamp ties preserve input order.
 
-The engine retains completed `(instrument, trade_id)` keys for the full run to reject duplicate trade IDs. `ReplayConfig::completed_trade_pair_limit` sets this separate, finite lifetime bound and defaults to 1,000,000. Reaching the bound rejects the next completed pair before either book update. The engine does not evict completed keys or support unlimited trade history. Configure this bound for the expected run size; a bound breach fails the run. Python `BacktestConfig` exposes the same positive limit as `completed_trade_pair_limit`, with the same default.
+The default `completed_trade_pair` strategy boundary fires when a pair closes and no other pair is open. `each_record` also fires after standalone adds and cancels. Records behind a pending pair coalesce at the next safe observation. Each strategy sees the same pre-order portfolio. Orders execute in registration order. A strategy may issue one market or IOC request per observation via `NativeStrategy::decide`. Register it with `add_strategy`. The borrowed `Observation` avoids copying books. Python only instantiates native strategies.
 
-## Arithmetic and execution
+- `once_after_events` fires on the first eligible observation at or beyond the selected record count. Both legs count. Set `limit_price` for an inclusive IOC limit.
+- `imbalance` compares the top-N signed depth ratio with a positive decimal threshold. It buys once on entry into the positive band and sells up to held inventory on entry into the negative band. Neutral observations rearm the signal. Missing sides do not trigger trades. The band persists across days.
 
-`Decimal` parses base-10 text through `FromStr` without binary floating point, normalizes trailing zeros, and uses checked arithmetic. `Decimal::new` and `Decimal::try_new` return `Result` and reject scales above 38. `coefficient()` and `scale()` provide read-only access to the normalized value. Formatting and arithmetic do not accept an oversized scale. Decimal equality and ordering use the normalized numeric value. Construction returns errors for invalid scale, overflow, and division by zero. Execution retains exact aggregate notional. Reported VWAP is the notional divided by filled quantity, truncated toward zero to 12 decimal places. This explicit display precision does not change the exact notional used for cash and fees.
+## Execution and accounting
 
-Market orders sweep currently visible opposite-side levels in price priority. The private liquidity view is consumed after successful execution and refreshed only at the historical price level changed by a later event. Zero-price levels remain visible in historical snapshots but are not tradable execution liquidity. Fees use `notional * FeeSchedule.rate`; impact is the configured fixed `ImpactModel.per_unit * quantity` proxy. Buy orders cannot spend more cash than the shared RUB ledger. Sell orders cannot exceed the instrument's simulated long position; a partial sell debits inventory by its actual filled quantity. `ReplayConfig::default()` limits retained execution reports to 1,000,000 and each instrument's simulated long position to 1,000,000,000 units; callers can configure lower or higher positive bounds. Exceeding either bound returns an execution error before changing cash or shadow liquidity. Unfilled quantity does not change cash or positions.
+Market orders walk opposite-side prices in priority order. IOC buys stop above the limit, IOC sells below. Unfilled units expire immediately. Executions consume private simulated depth. A subsequent historical change refreshes only the touched price to its new historical total. This policy does not simulate queue position, latency, hidden size, auctions or market response.
 
-## Strategies and limits
+The account is long-only. Sell requests require the full requested inventory. Buys must cover the actual fill value plus fees and satisfy position limits. Failed orders preserve cash, inventory and depth. Risk rejections appear in orders with a reason. An accepted request with no eligible liquidity counts as an execution with full remainder and no fills. Arithmetic or report-limit failures stop the run.
 
-`RustStrategy` receives immutable `StrategyContext` values and returns `StrategyDecision` market orders. `RustStrategy` requires `Send`, so every custom implementation and its stored state must be safe to move between threads. The built-in strategy trait objects and `BacktestEngine` have compile-time `Send` assertions. No `unsafe impl` is used. This requirement allows the Python binding to own the engine in a PyO3 class and release the Global Interpreter Lock (GIL) during a run. `StrategyFactory` currently supports `once_after_events`, which submits one configured order after the event-count threshold. The engine also exposes `snapshot` and `submit_market_order` to Rust callers.
+Cash uses checked base-10 arithmetic with up to 38 fractional digits. Fees equal executed notional times the configured rate. Impact per unit is reported separately as a proxy and does not debit cash. Cost basis includes buy fees, and realized proceeds deduct sell fees. Partial sales prorate the open basis and carry any rounding residue until liquidation. VWAP, average cost, prorated sale basis, returns, drawdown and imbalance truncate toward zero at 12 fractional places. Turnover sums unsigned executed notional. Equity is marked at the latest completed historical trade, carried across days. Before the first trade, the opening simulated order's last fill sets the fallback mark until the position closes. Maximum drawdown is a positive fraction of peak equity. Return uses initial cash and is zero for an unfunded account.
 
-`EachRecord` observes after each valid non-trade record and after a complete trade pair. `CompletedTradePair` observes only after a complete trade pair. While any trade pair is pending, neither mode exposes an observation, including for other instruments. Both modes use source order and do not use future events. The execution-report cap bounds report memory independently of event count when strategy state is bounded; a cap breach fails with `ExecutionError::ReportLimit`. A failed run does not roll back earlier engine state. Do not resume a poisoned engine after a run failure; create a new engine and replay from the required starting state. The Python binding exposes the Rust engine through PyO3. V1 has no result sink, latency model, tick/lot conversion, instrument-currency conversion, exchange matching, or GAN simulation. Timestamp monotonicity and whole-run rollback after feed failure are not guaranteed. Latency is absent and this engine is not production-certified.
+## Features
 
-Run the package tests with `cargo test -p backteste-rs-core` and the workspace tests with `cargo test --workspace` after the MOEX crate is present.
+Each instrument has fresh counters each day. After the global barrier clears, changed instruments sample in first-touch order. Sampling is independent of strategy cadence. `every=N` selects observation N, 2N and so on. An optional `interval_micros` additionally requires that much time since the last emitted row. There is no interpolation. Implement `FeatureCalculator` and call `run_session_with` for custom native calculations.
+
+| Selection | Definition |
+| --- | --- |
+| top_of_book | best_bid, best_ask, bid_size, ask_size, also selectable individually |
+| depth | bid_depth and ask_depth summed over up to N tradable price levels per side |
+| spread, midprice | Ask minus bid and their arithmetic mean |
+| microprice | Ask weighted by bid size plus bid weighted by ask size, divided by total quoted size |
+| imbalance | (bid_depth − ask_depth) / (bid_depth + ask_depth) |
+| order_flow | Cumulative bid additions minus ask additions, with reverse signs for removals |
+| trade_volume | Cumulative matched quantity, counted once per completed pair |
+
+Two-sided calculations return null when a side is missing. Empty depth is zero. Strategy imbalance uses decimal arithmetic. Only exported analytical columns use floating point.
+
+## State limits
+
+Defaults are 5,000,000 live orders across instruments, 100,000 pending trades and 1,000,000 reserved or completed trade IDs per day. Entries are never silently evicted. The default position limit is 1,000,000,000 units per instrument. Plain replay retains at most 1,000,000 order outcomes. Archive runs stream results with bounded buffers and rotate files to limit retained row-group metadata. Batch sizes range from 1 to 1,048,576. Python callbacks can retain their own memory.
+
+## Historical acceptance
+
+The earlier investigation of OrderLog20200218.txt found an overfill at physical line 58,214 (NO 58213). NVTK sell order 57752 was added for 100 and traded for 4. Trade 3097383901 reported 996 against 96 remaining. The source contract gives no verified explanation. Strict replay stops and reports the discrepancy. The test fixture isolates this sequence without redistributing the original data.

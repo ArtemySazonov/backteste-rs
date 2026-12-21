@@ -1,0 +1,9 @@
+# Moving from plain replay to archives
+
+Existing `Strategy("once_after_events", ...)`, `BacktestConfig`, `BacktestEngine.run(path)` and `submit_market_order` calls still work. Plain replay accepts arbitrary filenames, requires all symbols to be configured and returns in-memory executions and rejection tuples (event count, symbol, reason). Use `submit_ioc_limit(order, limit_price)` to cap a direct order and `snapshot(symbol, depth)` to inspect historical levels.
+
+For multi-day inputs, construct a fresh engine and call `run_archives(paths, output_dir)` once with all dates. This API filters symbols and persists fills, rejections and executions to disk. The returned report contains counts and metrics. Its `executions` and `rejections` lists are empty. Use `orders` and `fills` datasets for detailed results. Choose a new output path and a new engine for each independent run.
+
+Use `calculate_features` for feature-only export. In combined runs, `BacktestConfig` controls all replay limits. `FeatureConfig` controls columns, depth, sampling and output batch size. Standalone feature export uses its own configured replay limits.
+
+Rust callers can continue using the original strategy factory. New strategies should implement `NativeStrategy` with a borrowed observation. Level now includes `order_count`. Review exhaustive matches for new error variants. The completed trade limit reserves a slot on the first leg. Strategy risk failures are visible in reports and other execution failures abort replay. Use a fresh engine after any replay error.

@@ -1,11 +1,9 @@
-# MOEX CSV Event Source
+# MOEX input and archive limits
 
-`backteste-rs-moex` reads the ten-column equity/currency order-log CSV defined in [moex-format.md](moex-format.md). It streams one record per `EventSource::next_event` call. It does not collect the input file or reconcile paired trades.
+`MoexEventSource::from_reader` accepts a Rust reader and `from_path` opens plain files. The parser accepts the [type A header](moex-format.md), UTF-8 text, LF or CRLF and one complete CSV record per physical line. It validates all fields before symbol selection, skips blank lines and reports physical line numbers. `EventSeq` counts data records from one independently of NO. A parse failure permanently stops that source.
 
-Use `MoexEventSource::from_path(path)` for a file or `MoexEventSource::from_reader(reader)` for any `Read` implementation. Both constructors validate the exact header. Parse errors include the physical source line. Feed errors convert into the core crate's `FeedError`.
+`discover` takes ZIPs and/or plain daily files. It sorts by calendar date parsed from OrderLogYYYYMMDD with an optional .txt or .csv extension. A date represents one complete session. Duplicate dates, invalid dates and empty archives fail. ZIP files may contain safe subdirectories. Keep unrelated files out of the archive.
 
-The adapter accepts nine-digit millisecond and twelve-digit microsecond `TIME` values. It validates clock ranges, integer identifiers and quantities, positive volume, action values, exact decimal fields, and trade-only optional fields. Trade rows require both `TRADENO` and `TRADEPRICE`; other actions require both fields to be empty. Empty trailing CSV fields and CRLF line endings are supported.
+Stored and deflated ZIP and ZIP64 members are read directly. Encrypted entries, links, unsafe names, duplicated names, inconsistent headers, corrupt CRCs and declared size mismatches fail. Limits are 4,096 entries and 16 MiB of central directory per ZIP, 128 GiB of uncompressed data per log and 64 KiB per physical record. Validation requires reaching EOF. No source path is opened for writing.
 
-`EventSeq` starts at one and counts physical data records. It does not use `NO`, which remains unsupported as a public event field by the core API. The source `NO` value is validated as an unsigned integer but is not retained. The core owns trade-pair reconciliation, pending-pair limits, and book mutation. The adapter makes no claim that a full exchange file is valid.
-
-Run focused tests with `cargo test -p backteste-rs-moex` from the workspace root.
+Archive replay validates book state for configured symbols only. The output summary records selected and skipped counts per file. Unknown symbols are still subject to CSV field validation. A run with zero matching records fails. Historical completeness and cross-session continuity of source orders are never assumed.

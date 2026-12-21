@@ -1,0 +1,398 @@
+//! Single-instrument L3 ledger. All updates are source events. The backtester
+//! owns trade pairing and maintains simulated liquidity separately.
+use crate::{Decimal, EventSeq, InstrumentId, OrderAction, OrderEvent, OrderId, Side};
+use std::collections::{hash_map::Entry, BTreeMap, HashMap};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BookCompleteness {
+    FromFileStart,
+    UnknownStartup,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Level {
+    pub price: Decimal,
+    pub visible: u64,
+    pub order_count: u64,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BookSnapshot {
+    pub instrument: InstrumentId,
+    pub sequence: EventSeq,
+    pub bids: Vec<Level>,
+    pub asks: Vec<Level>,
+    pub completeness: BookCompleteness,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BookError {
+    InvalidEvent,
+    UnknownOrder,
+    ConflictingAdd,
+    Overfill,
+    InvalidTrade,
+    PendingLimit,
+    LiveOrderLimit,
+    Sequence,
+    Overflow,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LiveOrder {
+    price: Decimal,
+    volume: u64,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Book {
+    instrument: Option<InstrumentId>,
+    orders: HashMap<(Side, OrderId), LiveOrder>,
+    counts: HashMap<(Side, Decimal), u64>,
+    pub(crate) bids: BTreeMap<Decimal, u64>,
+    pub(crate) asks: BTreeMap<Decimal, u64>,
+    pub(crate) sequence: EventSeq,
+}
+
+pub type OrderBook = Book;
+
+impl Book {
+    /// An empty ledger binds to the instrument of its first accepted event.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn instrument(&self) -> Option<&InstrumentId> {
+        self.instrument.as_ref()
+    }
+
+    pub fn sequence(&self) -> EventSeq {
+        self.sequence
+    }
+
+    pub fn remaining(&self, side: Side, id: OrderId) -> Option<u64> {
+        self.orders.get(&(side, id)).map(|order| order.volume)
+    }
+
+    pub fn price(&self, side: Side, id: OrderId) -> Option<Decimal> {
+        self.orders.get(&(side, id)).map(|order| order.price)
+    }
+
+    pub fn order_count(&self) -> usize {
+        self.orders.len()
+    }
+
+    /// Apply one historical row. Errors leave the book unchanged. A trade
+    /// reduces a single order. Pair validation belongs to the replay engine.
+    pub fn apply(&mut self, event: &OrderEvent) -> Result<(), BookError> {
+        if event.sequence <= self.sequence {
+            return Err(BookError::Sequence);
+        }
+        if event.volume == 0
+            || event.price.coefficient() < 0
+            || event.instrument.0.is_empty()
+            || self
+                .instrument
+                .as_ref()
+                .is_some_and(|id| id != &event.instrument)
+        {
+            return Err(BookError::InvalidEvent);
+        }
+        match (event.action, event.trade_id, event.trade_price) {
+            (OrderAction::Trade, Some(_), Some(price)) if price.coefficient() > 0 => {}
+            (OrderAction::Trade, _, _) => return Err(BookError::InvalidTrade),
+            (_, None, None) => {}
+            _ => return Err(BookError::InvalidEvent),
+        }
+
+        let levels = match event.side {
+            Side::Buy => &mut self.bids,
+            Side::Sell => &mut self.asks,
+        };
+        let key = (event.side, event.order_id);
+        let price_key = (event.side, event.price);
+        match event.action {
+            OrderAction::Add => {
+                let Entry::Vacant(slot) = self.orders.entry(key) else {
+                    return Err(BookError::ConflictingAdd);
+                };
+                let volume = levels.entry(event.price).or_default();
+                *volume = volume
+                    .checked_add(event.volume)
+                    .ok_or(BookError::Overflow)?;
+                // Every order has positive volume, so count <= aggregate volume.
+                *self.counts.entry(price_key).or_default() += 1;
+                slot.insert(LiveOrder {
+                    price: event.price,
+                    volume: event.volume,
+                });
+            }
+            OrderAction::Cancel | OrderAction::Trade => {
+                let Entry::Occupied(mut slot) = self.orders.entry(key) else {
+                    return Err(BookError::UnknownOrder);
+                };
+                let order = slot.get_mut();
+                if event.volume > order.volume
+                    || (event.action == OrderAction::Cancel && event.volume != order.volume)
+                {
+                    return Err(BookError::Overfill);
+                }
+                if order.price != event.price {
+                    return Err(BookError::InvalidEvent);
+                }
+
+                let volume = levels
+                    .get_mut(&event.price)
+                    .ok_or(BookError::UnknownOrder)?;
+                let count = self
+                    .counts
+                    .get_mut(&price_key)
+                    .ok_or(BookError::UnknownOrder)?;
+                *volume = volume
+                    .checked_sub(event.volume)
+                    .ok_or(BookError::Overfill)?;
+                order.volume -= event.volume;
+                if order.volume == 0 {
+                    slot.remove();
+                    *count -= 1;
+                }
+                if *volume == 0 {
+                    levels.remove(&event.price);
+                    self.counts.remove(&price_key);
+                }
+            }
+        }
+
+        if self.instrument.is_none() {
+            self.instrument = Some(event.instrument.clone());
+        }
+        self.sequence = event.sequence;
+        Ok(())
+    }
+
+    fn sorted_levels(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
+        let mut iter = match side {
+            Side::Buy => self.bids.iter(),
+            Side::Sell => self.asks.iter(),
+        };
+        std::iter::from_fn(move || {
+            let (&price, &visible) = match side {
+                Side::Buy => iter.next_back(),
+                Side::Sell => iter.next(),
+            }?;
+            Some((price, visible))
+        })
+    }
+
+    /// Skip count lookups in strategies that only consume prices and quantities.
+    pub(crate) fn quotes(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
+        self.sorted_levels(side)
+            .filter(|(price, _)| price.coefficient() > 0)
+    }
+
+    fn level(&self, side: Side, price: Decimal, visible: u64) -> Level {
+        Level {
+            price,
+            visible,
+            order_count: self.counts[&(side, price)],
+        }
+    }
+
+    /// Tradable quotes in price priority. Zero-price MOEX market orders
+    /// remain in the historical ledger and snapshots only.
+    pub fn levels(&self, side: Side) -> impl Iterator<Item = Level> + '_ {
+        self.quotes(side)
+            .map(move |(price, visible)| self.level(side, price, visible))
+    }
+
+    pub fn best_bid(&self) -> Option<Level> {
+        self.levels(Side::Buy).next()
+    }
+    pub fn best_ask(&self) -> Option<Level> {
+        self.levels(Side::Sell).next()
+    }
+
+    pub fn snapshot(&self, instrument: InstrumentId, complete: BookCompleteness) -> BookSnapshot {
+        self.snapshot_depth(instrument, complete, usize::MAX)
+    }
+
+    pub fn snapshot_depth(
+        &self,
+        instrument: InstrumentId,
+        complete: BookCompleteness,
+        depth: usize,
+    ) -> BookSnapshot {
+        let take = |side| {
+            self.sorted_levels(side)
+                .take(depth)
+                .map(|(price, visible)| self.level(side, price, visible))
+                .collect()
+        };
+        BookSnapshot {
+            instrument: match &self.instrument {
+                Some(id) if *id != instrument => id.clone(),
+                _ => instrument,
+            },
+            sequence: self.sequence,
+            bids: take(Side::Buy),
+            asks: take(Side::Sell),
+            completeness: complete,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Timestamp, TradeId};
+    use proptest::prelude::*;
+
+    fn event(
+        seq: u64,
+        side: Side,
+        id: u64,
+        action: OrderAction,
+        price: Decimal,
+        volume: u64,
+    ) -> OrderEvent {
+        OrderEvent {
+            sequence: EventSeq(seq),
+            instrument: InstrumentId("TEST".into()),
+            side,
+            timestamp: Timestamp {
+                raw: "100000000".into(),
+                micros_since_midnight: 36_000_000_000,
+            },
+            order_id: OrderId(id),
+            action,
+            price,
+            volume,
+            trade_id: (action == OrderAction::Trade).then_some(TradeId(seq)),
+            trade_price: (action == OrderAction::Trade).then_some(price),
+        }
+    }
+
+    #[test]
+    fn zero_price_orders_do_not_set_best_quotes() {
+        let mut book = Book::default();
+        for (i, (side, price)) in [
+            (Side::Buy, "0"),
+            (Side::Sell, "0"),
+            (Side::Sell, "0.003"),
+            (Side::Buy, "0.002"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            book.apply(&event(
+                i as u64 + 1,
+                side,
+                i as u64 / 2,
+                OrderAction::Add,
+                price.parse().unwrap(),
+                1,
+            ))
+            .unwrap();
+        }
+        assert_eq!(book.best_bid().unwrap().price.to_string(), "0.002");
+        assert_eq!(book.best_ask().unwrap().price.to_string(), "0.003");
+        let slice = book.snapshot_depth(
+            InstrumentId("TEST".into()),
+            BookCompleteness::UnknownStartup,
+            1,
+        );
+        assert_eq!(slice.asks.len(), 1);
+        assert_eq!(slice.asks[0].price, Decimal::default());
+        assert_eq!(slice.bids.len(), 1);
+        assert_eq!(slice.bids[0].price, book.best_bid().unwrap().price);
+    }
+
+    #[test]
+    fn sequence_instrument_and_trade_metadata_are_strict() {
+        let mut book = OrderBook::new();
+        let price = Decimal::new(1, 0).unwrap();
+        let add = event(1, Side::Buy, 1, OrderAction::Add, price, 3);
+        book.apply(&add).unwrap();
+        assert_eq!(book.apply(&add), Err(BookError::Sequence));
+        let mut trade = event(2, Side::Buy, 1, OrderAction::Trade, price, 1);
+        trade.instrument = InstrumentId("OTHER".into());
+        assert_eq!(book.apply(&trade), Err(BookError::InvalidEvent));
+        trade.instrument = add.instrument;
+        trade.trade_id = None;
+        assert_eq!(book.apply(&trade), Err(BookError::InvalidTrade));
+        assert_eq!(book.sequence(), EventSeq(1));
+        assert_eq!(book.remaining(Side::Buy, OrderId(1)), Some(3));
+    }
+
+    #[test]
+    fn rejected_rows_keep_the_previous_order_and_level() {
+        let mut book = Book::default();
+        let price = Decimal::new(10988, 1).unwrap();
+        book.apply(&event(1, Side::Sell, 57752, OrderAction::Add, price, 100))
+            .unwrap();
+        book.apply(&event(2, Side::Sell, 57752, OrderAction::Trade, price, 4))
+            .unwrap();
+        for (id, action, price, quantity, expected) in [
+            (57752, OrderAction::Trade, price, 996, BookError::Overfill),
+            (57752, OrderAction::Cancel, price, 95, BookError::Overfill),
+            (57752, OrderAction::Add, price, 1, BookError::ConflictingAdd),
+            (
+                57752,
+                OrderAction::Cancel,
+                Decimal::default(),
+                96,
+                BookError::InvalidEvent,
+            ),
+            (7, OrderAction::Add, price, u64::MAX, BookError::Overflow),
+        ] {
+            assert_eq!(
+                book.apply(&event(3, Side::Sell, id, action, price, quantity)),
+                Err(expected)
+            );
+            assert_eq!(book.remaining(Side::Sell, OrderId(57752)), Some(96));
+            assert_eq!(book.sequence, EventSeq(2));
+            assert_eq!(book.best_ask().unwrap().visible, 96);
+            assert_eq!(book.best_ask().unwrap().order_count, 1);
+        }
+    }
+
+    proptest! {
+        /// Rebuild levels by scanning all active orders after each event.
+        #[test]
+        fn incremental_aggregates_match_reference(
+            actions in prop::collection::vec((any::<bool>(),0..12u64,1..6i128,1..11u64,any::<bool>()),1..128)
+        ) {
+            let mut reference: HashMap<(Side,u64),(Decimal,u64)> = HashMap::new();
+            let mut book = Book::default();
+            for (index,(is_buy,id,price,size,cancel)) in actions.into_iter().enumerate() {
+                let side = if is_buy {Side::Buy} else {Side::Sell};
+                let key = (side,id);
+                let (action,price,quantity) = if let Some((price,remaining)) = reference.get(&key).copied() {
+                    let quantity = if cancel { remaining } else { size.min(remaining) };
+                    if quantity == remaining {
+                        reference.remove(&key);
+                    } else {
+                        reference.insert(key,(price,remaining-quantity));
+                    }
+                    (if cancel {OrderAction::Cancel} else {OrderAction::Trade},price,quantity)
+                } else {
+                    let price = Decimal::new(price,1).unwrap();
+                    reference.insert(key,(price,size));
+                    (OrderAction::Add,price,size)
+                };
+                book.apply(&event(index as u64+1,side,id,action,price,quantity)).unwrap();
+                prop_assert_eq!(book.order_count(),reference.len());
+                for side in [Side::Buy,Side::Sell] {
+                    let mut expected = BTreeMap::<Decimal,(u64,u64)>::new();
+                    for (&(s,_),&(price,size)) in &reference {
+                        if side==s {
+                            let (volume,count) = expected.entry(price).or_default();
+                            *volume += size;
+                            *count += 1;
+                        }
+                    }
+                    let mut expected = expected.into_iter().map(|(price,(visible,order_count))| Level{price,visible,order_count}).collect::<Vec<_>>();
+                    if side == Side::Buy {expected.reverse();}
+                    prop_assert_eq!(book.levels(side).collect::<Vec<_>>(), expected);
+                }
+            }
+        }
+    }
+}
