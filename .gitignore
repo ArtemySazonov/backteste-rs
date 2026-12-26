@@ -3,3 +3,7 @@ __pycache__/
 *.py[cod]
 
 .venv
+
+.agentic_workflows/
+agentic_workflows/
+agentic-documentation/

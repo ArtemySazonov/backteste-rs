@@ -39,7 +39,7 @@ Paper executions read the current opposite-side depth independently and log VWAP
 
 ## Implementation
 
-[Engine behavior](core.md) describes the active replay, strategy, execution and feature interfaces. The [input adapter](moex-parser.md) documents archive selection and resource bounds. Older design records in agentic-documentation describe previous iterations.
+[Engine behavior](core.md) describes the active replay, strategy, execution and feature interfaces. The [input adapter](moex-parser.md) documents archive selection and resource bounds.
 
 ## Verification evidence and limits
 
