@@ -1,7 +1,16 @@
 //! Provider-neutral L3 replay, native signals and paper execution.
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod accounting;
 pub mod backtest;
+pub use accounting::*;
+mod contracts;
+pub use contracts::*;
+mod clock;
+pub use clock::*;
+mod incremental;
+pub use incremental::*;
 mod branch;
 pub use branch::HistoryBranch;
 mod decimal;
@@ -25,31 +34,33 @@ pub use strategies::*;
 const DEFAULT_MAX_EXECUTION_REPORTS: usize = 1_000_000;
 const DEFAULT_MAX_POSITION: u64 = 1_000_000_000;
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct InstrumentId(pub String);
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct OrderId(pub u64);
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct TradeId(pub u64);
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize,
+)]
 pub struct EventSeq(pub u64);
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Timestamp {
     pub raw: String,
     pub micros_since_midnight: u64,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum Side {
     Buy,
     Sell,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum OrderAction {
     Add,
     Cancel,
     Trade,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct OrderEvent {
     pub sequence: EventSeq,
     pub instrument: InstrumentId,
@@ -79,20 +90,20 @@ pub trait EventSource {
     fn next_event(&mut self) -> Result<Option<OrderEvent>, FeedError>;
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ObservationBoundary {
     EachRecord,
     CompletedTradePair,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct FeeSchedule {
     pub rate: Decimal,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ImpactModel {
     pub per_unit: Decimal,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReplayConfig {
     pub pending_trade_pair_limit: usize,
     pub completed_trade_pair_limit: usize,
@@ -119,14 +130,14 @@ impl Default for ReplayConfig {
         }
     }
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Fill {
     pub price: Decimal,
     pub quantity: u64,
     pub fee: Decimal,
     pub impact: Decimal,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionReport {
     pub fills: Vec<Fill>,
     pub vwap: Option<Decimal>,
@@ -134,13 +145,13 @@ pub struct ExecutionReport {
     pub fees: Decimal,
     pub impact_proxy: Decimal,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MarketOrder {
     pub instrument: InstrumentId,
     pub side: Side,
     pub quantity: u64,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct InstrumentConfig {
     pub id: InstrumentId,
     pub price_scale: u32,

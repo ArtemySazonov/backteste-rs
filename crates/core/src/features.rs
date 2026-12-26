@@ -94,7 +94,7 @@ fn depth_sums(book: &Book, depth: usize) -> Result<(i128, i128), String> {
     Ok((sum(Side::Buy)?, sum(Side::Sell)?))
 }
 
-fn depth_ratio((bids, asks): (i128, i128)) -> Result<Option<Decimal>, String> {
+pub(crate) fn depth_ratio((bids, asks): (i128, i128)) -> Result<Option<Decimal>, String> {
     if bids == 0 || asks == 0 {
         return Ok(None);
     }
@@ -127,6 +127,17 @@ pub struct FeatureState {
     observations: u64,
     last_sample: Option<u64>,
     schema: Option<(FeatureConfig, Vec<&'static str>)>,
+}
+
+impl FeatureState {
+    /// Exact native counters independent of analytics sampling. Read only once
+    /// IncrementalReplay has cleared its global trade-pair barrier.
+    pub fn order_flow(&self) -> i128 {
+        self.order_flow
+    }
+    pub fn trade_volume(&self) -> u128 {
+        self.trade_volume
+    }
 }
 
 /// One independent calculator is created per configured instrument per session.

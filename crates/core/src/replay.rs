@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 type TradeKey = (InstrumentId, TradeId);
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct Replay {
     pub books: HashMap<InstrumentId, Book>,
     pending: HashMap<TradeKey, (Side, u64, Decimal)>,

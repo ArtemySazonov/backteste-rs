@@ -159,16 +159,19 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "backteste-rs-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "chrono",
  "criterion",
  "num-bigint 0.4.8",
  "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "backteste-rs-moex"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "backteste-rs-core",
  "chrono",
@@ -179,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "backteste-rs-python"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array",
  "arrow-pyarrow",
@@ -193,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "backteste-rs-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",

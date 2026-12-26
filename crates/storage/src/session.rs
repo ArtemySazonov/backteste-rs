@@ -22,14 +22,14 @@ pub(crate) fn source_error(label: &str, message: String) -> String {
     }
 }
 
-pub(crate) struct Day {
+pub struct Day {
     pub date: String,
     pub path: PathBuf,
     pub member: Option<String>,
     moex: Option<Session>,
 }
 
-pub(crate) fn days(paths: &[PathBuf]) -> Result<Vec<Day>, String> {
+pub fn days(paths: &[PathBuf]) -> Result<Vec<Day>, String> {
     let mut list = Vec::new();
     let mut logs = Vec::new();
     for path in paths {

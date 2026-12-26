@@ -2,6 +2,8 @@
 
 Replay MOEX equity and currency Full Orders Logs (type A), simulate market and immediate-or-cancel (IOC) limit orders, or compute order book features. Rust streams the data, runs strategies and writes Zstandard-compressed Parquet. Python configures the run and can optionally add analytical columns in Arrow batches.
 
+Rust consumers can also use the [incremental L3 and L2, clocks and multi-asset ledger APIs](docs/incremental.md) introduced in 0.2.0.
+
 ## Get started
 
 Use stable Rust and a Python virtual environment. The extension has no required Python runtime dependencies. Install PyArrow for Python feature callbacks and to read the examples' output.

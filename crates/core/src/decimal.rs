@@ -1,6 +1,7 @@
 //! Canonical base-ten values. Native checked arithmetic handles ordinary prices.
 //! Wider intermediates are used only when an exact result might otherwise be lost.
 use num_bigint::BigInt;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
@@ -25,6 +26,11 @@ impl fmt::Display for DecimalError {
     }
 }
 impl std::error::Error for DecimalError {}
+impl From<DecimalError> for String {
+    fn from(error: DecimalError) -> Self {
+        error.to_string()
+    }
+}
 
 impl Decimal {
     pub fn coefficient(self) -> i128 {
@@ -135,6 +141,22 @@ impl Decimal {
             coefficient: value.into(),
             scale: 0,
         })
+    }
+}
+
+// Decimal values cross all wire and journal boundaries as strings. JSON
+// numbers would silently lose precision in common non-Rust consumers.
+impl Serialize for Decimal {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Decimal {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
     }
 }
 
