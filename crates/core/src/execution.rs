@@ -5,6 +5,24 @@ use crate::{
     Book, Decimal, DecimalError, ExecutionError, ExecutionReport, Fill, MarketOrder, Side,
 };
 
+impl std::fmt::Display for ExecutionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::UnknownInstrument => "unknown instrument",
+            Self::InvalidPrice => "invalid price",
+            Self::Unavailable => "execution unavailable",
+            Self::InvalidQuantity => "invalid order quantity",
+            Self::InsufficientCash => "insufficient cash",
+            Self::InsufficientPosition => "insufficient inventory",
+            Self::Overflow => "execution arithmetic overflow",
+            Self::ReportLimit => "execution report limit reached",
+            Self::PositionLimit => "position limit exceeded",
+        })
+    }
+}
+
+impl std::error::Error for ExecutionError {}
+
 impl From<DecimalError> for ExecutionError {
     fn from(_: DecimalError) -> Self {
         Self::Overflow
@@ -101,6 +119,51 @@ pub fn quote(
     sweep(order, limit, book, Decimal::default()).map(|(report, _)| report)
 }
 
+/// Walk validated, best-first liquidity without allocating or modifying it.
+/// Supply asks for a buy and bids for a sell. The caller validates positive
+/// prices, positive sizes, side and price priority at the feed boundary.
+/// Yields (price, executable units) until the request is satisfied, the next
+/// price exceeds the inclusive limit, or the supplied book runs out.
+///
+/// ```
+/// use backteste_rs_core::{sweep_levels, Decimal, Side};
+/// let p = |n| Decimal::new(n, 0).unwrap();
+/// let asks = [(p(10), 30), (p(11), 50), (p(12), 10)];
+/// let fills = sweep_levels(Side::Buy, 70, Some(p(11)), asks.iter().copied()).unwrap();
+/// assert_eq!(fills.collect::<Vec<_>>(), [(p(10), 30), (p(11), 40)]);
+/// ```
+pub fn sweep_levels(
+    side: Side,
+    quantity: u64,
+    limit: Option<Decimal>,
+    opposite: impl IntoIterator<Item = (Decimal, u64)>,
+) -> Result<impl Iterator<Item = (Decimal, u64)>, ExecutionError> {
+    if quantity == 0 {
+        return Err(ExecutionError::InvalidQuantity);
+    }
+    if limit.is_some_and(|p| p.coefficient() <= 0) {
+        return Err(ExecutionError::InvalidPrice);
+    }
+    let mut remaining = quantity;
+    let mut levels = opposite.into_iter();
+    Ok(std::iter::from_fn(move || {
+        if remaining == 0 {
+            return None;
+        }
+        let (price, available) = levels.next()?;
+        if limit.is_some_and(|bound| match side {
+            Side::Buy => price > bound,
+            Side::Sell => price < bound,
+        }) {
+            return None;
+        }
+        let take = remaining.min(available);
+        remaining -= take;
+        Some((price, take))
+    })
+    .fuse())
+}
+
 /// Compute paper fills and exact notional without copying or mutating depth.
 /// A limit is inclusive. Unfilled units are cancelled at the end of the sweep.
 pub(crate) fn sweep(
@@ -109,12 +172,11 @@ pub(crate) fn sweep(
     book: &Book,
     fee_rate: Decimal,
 ) -> Result<(ExecutionReport, Decimal), ExecutionError> {
-    if order.quantity == 0 {
-        return Err(ExecutionError::InvalidQuantity);
-    }
-    if limit.is_some_and(|p| p.coefficient() <= 0) {
-        return Err(ExecutionError::InvalidPrice);
-    }
+    let opposite = match order.side {
+        Side::Buy => Side::Sell,
+        Side::Sell => Side::Buy,
+    };
+    let fills = sweep_levels(order.side, order.quantity, limit, book.quotes(opposite))?;
     if book.instrument().is_some_and(|id| id != &order.instrument) {
         return Err(ExecutionError::UnknownInstrument);
     }
@@ -126,18 +188,7 @@ pub(crate) fn sweep(
         impact_proxy: Decimal::default(),
     };
     let mut notional = Decimal::default();
-    let opposite = match order.side {
-        Side::Buy => Side::Sell,
-        Side::Sell => Side::Buy,
-    };
-    for (price, available) in book.quotes(opposite) {
-        if limit.is_some_and(|bound| match order.side {
-            Side::Buy => price > bound,
-            Side::Sell => price < bound,
-        }) {
-            break;
-        }
-        let quantity = report.remainder.min(available);
+    for (price, quantity) in fills {
         let value = price.checked_mul_u64(quantity)?;
         let fee = value.checked_mul(fee_rate)?;
         notional = notional.checked_add(value)?;
@@ -149,9 +200,6 @@ pub(crate) fn sweep(
             impact: Decimal::default(),
         });
         report.remainder -= quantity;
-        if report.remainder == 0 {
-            break;
-        }
     }
     let filled = order.quantity - report.remainder;
     if filled > 0 {

@@ -104,6 +104,7 @@ The archive workflow stops on inconsistent selected orders, incomplete trades, r
 - [Migration from the original API](docs/migration.md)
 - [Benchmarks and memory measurements](benchmarks/README.md)
 - [Python signatures](backteste_rs.pyi)
+- [Contribution scope and development checks](CONTRIBUTING.md)
 
 ```sh
 cargo fmt --all -- --check

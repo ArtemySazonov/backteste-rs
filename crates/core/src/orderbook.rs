@@ -229,8 +229,9 @@ impl Book {
         }
     }
 
-    /// Skip count lookups in strategies that only consume prices and quantities.
-    pub(crate) fn quotes(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
+    /// Best-first tradable prices and visible quantities. Like [`Book::levels`]
+    /// without looking up order counts. Zero-price entries stay in the ledger.
+    pub fn quotes(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
         self.sorted_levels(side)
             .filter(|(price, _)| price.coefficient() > 0)
     }

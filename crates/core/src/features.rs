@@ -78,19 +78,21 @@ impl FeatureConfig {
     }
 }
 
+pub(crate) fn sum_depth(
+    mut levels: impl Iterator<Item = (Decimal, u64)>,
+) -> Result<i128, &'static str> {
+    levels.try_fold(0i128, |total, (_, quantity)| {
+        total
+            .checked_add(i128::from(quantity))
+            .ok_or("depth overflow")
+    })
+}
+
 fn depth_sums(book: &Book, depth: usize) -> Result<(i128, i128), String> {
     if depth == 0 {
         return Err("depth must be positive".into());
     }
-    let sum = |side| {
-        book.quotes(side)
-            .take(depth)
-            .try_fold(0i128, |total, (_, quantity)| {
-                total
-                    .checked_add(i128::from(quantity))
-                    .ok_or("depth overflow")
-            })
-    };
+    let sum = |side| sum_depth(book.quotes(side).take(depth));
     Ok((sum(Side::Buy)?, sum(Side::Sell)?))
 }
 

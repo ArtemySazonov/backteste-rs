@@ -48,6 +48,13 @@ impl RustStrategy for OnceAfter {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigError(pub String);
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for ConfigError {}
+
 impl StrategyFactory {
     pub fn build(spec: StrategySpec) -> Result<Box<dyn RustStrategy>, ConfigError> {
         if spec.kind != "once_after_events" || spec.quantity == 0 {

@@ -15,7 +15,7 @@ mod branch;
 pub use branch::HistoryBranch;
 mod decimal;
 mod execution;
-pub use execution::{protective_limit, quote};
+pub use execution::{protective_limit, quote, sweep_levels};
 pub mod matching;
 pub use matching::*;
 pub mod features;

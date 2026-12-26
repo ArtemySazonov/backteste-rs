@@ -26,11 +26,16 @@ The parent applies to the **first input session** only. Explicit `repeat_daily=T
 
 ## Combining blocks in Rust
 
+Run [the snapshot example](../crates/core/examples/twap.rs) with `cargo run --locked -p backteste-rs-core --example twap`. A 70-unit buy with a limit of 101 sees just 10 eligible units in its first window, no observations in its second window and 20 eligible units in its third. The example verifies 30 units at a VWAP of 100 without changing either side of the book.
+
 | Block | Contract |
 | --- | --- |
 | `Observation` | Borrows all books and the pre-decision portfolio. `updated` identifies the row releasing the observation and `session` counts input sessions from one. |
 | `NativeStrategy::decide` | Returns at most one market or IOC request. All strategies decide before the first paper execution. |
 | `NativeStrategy::on_execution` | Receives its own request and a borrowed fill report or error in registration order. Never called for manual orders. |
+| `Book::quotes` | Read best-first price and visible volume without looking up order counts. Zero-price entries remain in the ledger. |
+| `DepthSignals::from_levels` | Compute top of book, cumulative volumes and imbalance from validated best-first depth. A single level on each side supports L1. |
+| `sweep_levels` | Iterate executable units without allocation on a validated opposite side. Select asks for a buy and bids for a sell. Stops at the inclusive limit, requested quantity or last observed level. |
 | `depth_ratio((bid_units, ask_units))` | Same decimal calculation on nonnegative volume sums from a snapshot or L3. A missing side has no ratio. |
 | `protective_limit(side, reference, fraction, tick)` | Rounds towards a trusted positive reference. Returns an error when the allowed interval contains no valid tick. The caller checks quote freshness and marketability. |
 | `quote` | Sweeps the displayed book without altering it. There is no assumption about hidden volume. |

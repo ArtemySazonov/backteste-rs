@@ -1,6 +1,10 @@
 //! Streaming market data APIs. L3 rows and aggregate L2 changes have different
 //! sequencing rules. Both expose the same exact, read-only depth signals.
-use crate::{features::depth_ratio, replay::Replay, *};
+use crate::{
+    features::{depth_ratio, sum_depth},
+    replay::Replay,
+    *,
+};
 use std::collections::{BTreeMap, HashSet};
 
 /// A completed trade can still be behind another pair's global barrier.
@@ -233,7 +237,7 @@ impl L2Book {
 
     pub fn signals(&self, depth: usize) -> Result<DepthSignals, String> {
         self.sequence.ok_or("L2 book requires a snapshot")?;
-        DepthSignals::calculate(self.levels(Side::Buy), self.levels(Side::Sell), depth)
+        DepthSignals::from_levels(self.levels(Side::Buy), self.levels(Side::Sell), depth)
     }
 }
 
@@ -248,9 +252,12 @@ pub struct DepthSignals {
 }
 
 impl DepthSignals {
-    fn calculate(
-        bids: impl Iterator<Item = (Decimal, u64)>,
-        asks: impl Iterator<Item = (Decimal, u64)>,
+    /// Compute the same signals on borrowed L1/L2 snapshots as on a native
+    /// book. Each input must contain validated, best-first price levels.
+    /// No depth is imputed on a sparse or one-sided feed.
+    pub fn from_levels(
+        bids: impl IntoIterator<Item = (Decimal, u64)>,
+        asks: impl IntoIterator<Item = (Decimal, u64)>,
         depth: usize,
     ) -> Result<Self, String> {
         if depth == 0 {
@@ -262,13 +269,10 @@ impl DepthSignals {
         ) -> Result<(Option<(Decimal, u64)>, i128), String> {
             let mut rows = side.take(depth).peekable();
             let best = rows.peek().copied();
-            let total = rows.try_fold(0i128, |sum, (_, qty)| {
-                sum.checked_add(i128::from(qty)).ok_or("depth overflow")
-            })?;
-            Ok((best, total))
+            Ok((best, sum_depth(rows)?))
         }
-        let (best_bid, bid_depth) = summarize(bids, depth)?;
-        let (best_ask, ask_depth) = summarize(asks, depth)?;
+        let (best_bid, bid_depth) = summarize(bids.into_iter(), depth)?;
+        let (best_ask, ask_depth) = summarize(asks.into_iter(), depth)?;
         let imbalance = depth_ratio((bid_depth, ask_depth))?;
         Ok(Self {
             best_bid,
@@ -282,6 +286,6 @@ impl DepthSignals {
 
 impl Book {
     pub fn signals(&self, depth: usize) -> Result<DepthSignals, String> {
-        DepthSignals::calculate(self.quotes(Side::Buy), self.quotes(Side::Sell), depth)
+        DepthSignals::from_levels(self.quotes(Side::Buy), self.quotes(Side::Sell), depth)
     }
 }

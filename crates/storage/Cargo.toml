@@ -2,6 +2,8 @@
 name = "backteste-rs-storage"
 version = "0.3.0"
 edition = "2021"
+description = "Streaming backtest archives, feature tables and alternative histories in Parquet"
+repository = "https://github.com/ArtemySazonov/backteste-rs"
 
 [dependencies]
 backteste-rs-moex = { version = "=0.3.0", path = "../moex" }

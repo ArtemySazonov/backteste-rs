@@ -7,11 +7,24 @@ name = "backteste-rs"
 version = "0.3.0"
 requires-python = ">=3.9"
 description = "Exact-decimal Rust order-log backtesting engine with Python bindings"
+readme = "README.md"
+
+[project.urls]
+Repository = "https://github.com/ArtemySazonov/backteste-rs"
 
 [tool.maturin]
 manifest-path = "crates/python/Cargo.toml"
 module-name = "backteste_rs"
 bindings = "pyo3"
+include = [
+    { path = "backteste_rs.pyi", format = "sdist" },
+    { path = "CONTRIBUTING.md", format = "sdist" },
+    { path = "docs/*.md", format = "sdist" },
+    { path = "benchmarks/*.md", format = "sdist" },
+    { path = "benchmarks/*.py", format = "sdist" },
+    { path = "examples/*.py", format = "sdist" },
+    { path = "tests/test_*.py", format = "sdist" },
+]
 
 [project.optional-dependencies]
 analysis = ["pyarrow>=16"]

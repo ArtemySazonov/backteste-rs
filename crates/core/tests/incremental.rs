@@ -128,3 +128,84 @@ fn simulated_and_live_clocks_keep_elapsed_time_separate() {
     let prior = live.now().unwrap();
     live.now().unwrap().age_since(prior).unwrap();
 }
+
+#[test]
+fn borrow_snapshots_and_sweep_the_same_depth_without_count_queries_or_mutation() {
+    let mut feed = feed();
+    let id = InstrumentId("S".into());
+    for event in [
+        add(1, Side::Sell, "12", 3),
+        add(2, Side::Buy, "10", 2),
+        add(3, Side::Sell, "11", 2),
+        add(4, Side::Buy, "9", 5),
+        add(5, Side::Buy, "10", 1),
+        add(6, Side::Sell, "0", 8),
+    ] {
+        feed.apply(&event).unwrap();
+    }
+    let book = feed.book(&id).unwrap();
+    let bids = [(d("10"), 3), (d("9"), 5)];
+    let asks = [(d("11"), 2), (d("12"), 3)];
+    assert!(book.quotes(Side::Buy).eq(bids));
+    assert!(book.quotes(Side::Sell).eq(asks));
+    assert!(DepthSignals::from_levels(bids, asks, 0).is_err());
+    assert_eq!(
+        DepthSignals::from_levels(bids, [], 2).unwrap().imbalance,
+        None
+    );
+    for depth in [1, 2, usize::MAX] {
+        let signal =
+            DepthSignals::from_levels(bids.iter().copied(), asks.iter().copied(), depth).unwrap();
+        assert_eq!(signal, book.signals(depth).unwrap());
+    }
+    for (side, limit, levels, expected) in [
+        (Side::Buy, None, asks, vec![(d("11"), 2), (d("12"), 2)]),
+        (Side::Buy, Some(d("11")), asks, vec![(d("11"), 2)]),
+        (Side::Sell, None, bids, vec![(d("10"), 3), (d("9"), 1)]),
+        (Side::Sell, Some(d("10")), bids, vec![(d("10"), 3)]),
+        (Side::Sell, Some(d("10.1")), bids, vec![]),
+    ] {
+        let fills = sweep_levels(side, 4, limit, levels).unwrap();
+        assert!(fills.eq(expected.iter().copied()));
+        let order = MarketOrder {
+            instrument: id.clone(),
+            side,
+            quantity: 4,
+        };
+        let paper = quote(&order, limit, book).unwrap();
+        assert!(paper
+            .fills
+            .into_iter()
+            .map(|f| (f.price, f.quantity))
+            .eq(expected));
+    }
+    assert!(book.quotes(Side::Buy).eq(bids));
+    assert!(book.quotes(Side::Sell).eq(asks));
+}
+
+#[test]
+fn sweep_is_lazy_fused_and_does_not_read_past_a_complete_fill() {
+    use std::cell::Cell;
+    let reads = Cell::new(0);
+    let source = [(d("9"), u64::MAX - 1), (d("10"), 3), (d("11"), 1)];
+    let levels = || source.into_iter().inspect(|_| reads.set(reads.get() + 1));
+    assert!(sweep_levels(Side::Buy, 0, None, levels()).is_err());
+    assert!(sweep_levels(Side::Sell, 1, Some(d("0")), levels()).is_err());
+    let mut sweep = sweep_levels(Side::Buy, u64::MAX, None, levels()).unwrap();
+    assert_eq!(reads.get(), 0);
+    assert_eq!(sweep.next(), Some(source[0]));
+    assert_eq!(sweep.next(), Some((d("10"), 1)));
+    assert_eq!(sweep.next(), None);
+    assert_eq!(sweep.next(), None);
+    assert_eq!(reads.get(), 2);
+
+    reads.set(0);
+    let mut limited = sweep_levels(Side::Buy, 1, Some(d("8")), levels()).unwrap();
+    assert_eq!(limited.next(), None);
+    assert_eq!(limited.next(), None);
+    assert_eq!(reads.get(), 1);
+    assert!(sweep_levels(Side::Sell, 1, None, [])
+        .unwrap()
+        .next()
+        .is_none());
+}
