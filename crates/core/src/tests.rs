@@ -87,6 +87,104 @@ impl EventSource for Source {
         }
     }
 }
+
+#[test]
+fn continuation_rejects_a_reader_that_would_drop_the_first_future_add() {
+    let cfg = config("0");
+    let mut unbounded = Source(vec![event(
+        1,
+        "X",
+        Side::Sell,
+        1,
+        OrderAction::Add,
+        "9",
+        1,
+        None,
+    )]);
+    let result =
+        HistoryBranch::load_continuing(&mut unbounded, &cfg.instruments, 0, cfg.replay, 10, |_| {
+            Ok(())
+        });
+    assert!(matches!(result, Err(e) if e.contains("past prefix cutoff")));
+}
+
+#[test]
+fn continuation_checks_live_limits_on_both_timelines_and_poisons_failures() {
+    let cfg = config("0");
+    let time = 36_000_000_000;
+    for source_exceeds_limit in [true, false] {
+        let mut branch = HistoryBranch::load_continuing(
+            &mut Source(vec![]),
+            &cfg.instruments,
+            0,
+            cfg.replay.clone(),
+            1,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let command = Command {
+            instrument: cfg.instruments[0].id.clone(),
+            side: Side::Sell,
+            order_id: OrderId(1),
+            micros: time,
+            action: if source_exceeds_limit {
+                CommandAction::Cancel
+            } else {
+                CommandAction::Limit {
+                    price: dec("9"),
+                    quantity: 1,
+                }
+            },
+        };
+        let mut first = Source(vec![]);
+        if source_exceeds_limit {
+            first
+                .0
+                .push(event(1, "X", Side::Sell, 1, OrderAction::Add, "9", 1, None));
+        }
+        branch.advance(&mut first, time, |_| Ok(())).unwrap();
+        branch.submit(&command, |_| Ok(())).unwrap();
+        let mut next = event(2, "X", Side::Sell, 2, OrderAction::Add, "9", 1, None);
+        next.timestamp.micros_since_midnight += 1;
+        let err = branch
+            .advance(&mut Source(vec![next]), time + 1, |_| Ok(()))
+            .unwrap_err();
+        assert!(err.contains("LiveOrderLimit"), "{err}");
+        assert_eq!(err.contains("original session"), source_exceeds_limit);
+        assert!(branch.finish().is_err());
+        assert!(branch.book(&command.instrument).is_err());
+    }
+}
+
+#[test]
+fn continuation_cannot_publish_half_a_match_after_a_sink_failure() {
+    let cfg = config("0");
+    let mut branch = HistoryBranch::load_continuing(
+        &mut Source(vec![]),
+        &cfg.instruments,
+        0,
+        cfg.replay,
+        10,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut events = Source(vec![
+        event(1, "X", Side::Sell, 1, OrderAction::Add, "10", 2, None),
+        event(2, "X", Side::Buy, 2, OrderAction::Add, "10", 2, None),
+    ]);
+    let error = branch
+        .advance(&mut events, 36_000_000_000, |row| {
+            if row.action == OrderAction::Trade {
+                Err("sink failure".into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+    assert!(error.contains("sink failure"));
+    assert!(branch.finish().is_err());
+}
+
 #[test]
 fn decimal_is_exact_and_checked() {
     assert_eq!(dec("1.2300").to_string(), "1.23");

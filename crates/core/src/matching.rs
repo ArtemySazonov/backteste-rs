@@ -1,6 +1,6 @@
 //! Offline price-time matching for a continuation of a historical session.
-//! The prefix is a ledger, not incoming orders: never rematch historical rows.
-//! Only commands can initiate matches. This book is independent of paper fills.
+//! The inherited prefix is a ledger. Only explicit commands and subsequent
+//! source adds can initiate matches. Paper fills are independent of this book.
 use crate::{
     Book, Decimal, EventSeq, InstrumentId, OrderAction, OrderEvent, OrderId, Side, Timestamp,
     TradeId,

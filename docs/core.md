@@ -30,6 +30,12 @@ With portfolio accounting enabled, the account is long-only. Sell requests requi
 
 Cash uses checked base-10 arithmetic with up to 38 fractional digits. Fees equal executed notional times the configured rate. Impact fields remain zero for compatibility. A nonzero impact configuration is rejected. Cost basis includes buy fees, and realized proceeds deduct sell fees. Partial sales prorate the open basis and carry any rounding residue until liquidation. VWAP, average cost, prorated sale basis, returns, drawdown and imbalance truncate toward zero at 12 fractional places. Turnover sums unsigned executed notional. Equity is marked at the latest completed historical trade, carried across days. Before the first trade, the opening simulated order's last fill sets the fallback mark until the position closes. Maximum drawdown is a positive fraction of peak equity. Return uses initial cash and is zero for an unfunded account.
 
+## Alternative histories
+
+`storage::alternative::AlternativeHistory::continuing` streams the selected day once. A Rust worker keeps the reader open across Python calls and passes selected events in batches of at most 1,024 rows through a two-batch queue. Each inclusive time window retains the first later record for the next call. Publication waits for a successful reader exit, including ZIP size and checksum checks. Abort disconnects the queue before joining the reader.
+
+At the cutoff, `HistoryBranch` keeps a separate copy of the validated source ledger. The original and scenario ledgers each enforce the configured live-order and trade-pair limits. The matcher indexes scenario orders by price and arrival sequence. A source order that loses its ID to an explicit replacement is tracked until the original order closes, so its cancellation cannot target the replacement. Only the original ledger sees source trade legs after the cutoff. The scenario ledger validates the new trade pairs as they are written. See the [matching rules and examples](alternative-history.md).
+
 ## Features
 
 Each instrument has fresh counters each day. After the global barrier clears, changed instruments sample in first-touch order. Sampling is independent of strategy cadence. `every=N` selects observation N, 2N and so on. An optional `interval_micros` additionally requires that much time since the last emitted row. There is no interpolation. Implement `FeatureCalculator` and call `run_session_with` for custom native calculations.

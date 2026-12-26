@@ -18,9 +18,9 @@ python examples/two_days.py
 
 ## Paper execution and alternative histories
 
-Backtests read visible liquidity without changing it. Two identical requests against unchanged depth see the same order book. Use `quote_only=True` in `BacktestConfig` to log VWAP and executed volume without accounting or risk checks. The default keeps a paper portfolio.
+Paper backtests update cash, inventory and P&L and log VWAP and executed volume for each order. Two simultaneous orders see the same historical liquidity. Use `quote_only=True` in `BacktestConfig` for estimates without portfolio accounting or risk checks.
 
-Use `engine.load_until(paths, date, cutoff)` to reconstruct one point in a session. Use the separate offline `AlternativeHistory` matcher to replace subsequent activity with market, resting limit and cancel commands and write a replayable Parquet order log.
+Use `engine.load_until(paths, date, cutoff)` to reconstruct one point in a session. To change liquidity in a separate scenario, pass `replay_future=True` to `AlternativeHistory`. Rust interleaves your commands with later historical adds and cancellations and computes fresh trades against the changed book. The result is a replayable Parquet order log. With the default `replay_future=False`, only your commands follow the cutoff.
 
 [API guide](docs/alternative-history.md) · [Runnable example](examples/alternative_history.py)
 

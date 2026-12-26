@@ -9,6 +9,19 @@ pub fn is_history(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("parquet"))
 }
 
+// Reader errors may already identify their source. Ledger and matcher
+// errors originate outside the reader and need the same context.
+pub(crate) fn source_error(label: &str, message: String) -> String {
+    if message
+        .strip_prefix(label)
+        .is_some_and(|s| s.starts_with(": "))
+    {
+        message
+    } else {
+        format!("{label}: {message}")
+    }
+}
+
 pub(crate) struct Day {
     pub date: String,
     pub path: PathBuf,
@@ -57,6 +70,13 @@ pub(crate) fn days(paths: &[PathBuf]) -> Result<Vec<Day>, String> {
 }
 
 impl Day {
+    pub fn label(&self) -> String {
+        match &self.member {
+            Some(member) => format!("{}!{member}", self.path.display()),
+            None => self.path.display().to_string(),
+        }
+    }
+
     pub fn select(paths: &[PathBuf], date: &str) -> Result<Self, String> {
         validate_date(date)?;
         days(paths)?
@@ -81,7 +101,7 @@ impl Day {
             return Err("history date changed after discovery".into());
         }
         let mut reader = inner.through(until);
-        consume(&mut reader).map_err(|e| format!("{}: {e}", self.path.display()))
+        consume(&mut reader).map_err(|e| source_error(&self.label(), e))
     }
 }
 

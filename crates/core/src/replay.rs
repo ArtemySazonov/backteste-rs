@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 type TradeKey = (InstrumentId, TradeId);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Replay {
     pub books: HashMap<InstrumentId, Book>,
     pending: HashMap<TradeKey, (Side, u64, Decimal)>,
@@ -53,6 +53,25 @@ impl Replay {
         } else {
             Err(RunError::UnmatchedTrade(self.pending.len()))
         }
+    }
+
+    /// Include a deterministic example when a file or cutoff splits a pair.
+    pub fn check_pairs(&self, context: &str) -> Result<(), String> {
+        let Err(error) = self.finish() else {
+            return Ok(());
+        };
+        let mut message = format!("{context}: {error:?}");
+        if let Some(((instrument, id), (side, volume, price))) = self
+            .pending
+            .iter()
+            .min_by_key(|((symbol, trade), _)| (&symbol.0, trade.0))
+        {
+            message.push_str(&format!(
+                ", instrument {}, trade {}, {side:?} volume {volume} at {price}",
+                instrument.0, id.0
+            ));
+        }
+        Err(message)
     }
 
     /// The caller poisons the run on error. Each leg updates its own historical

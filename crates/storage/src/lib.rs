@@ -4,6 +4,7 @@ pub mod alternative;
 pub mod history;
 pub mod pipeline;
 pub mod session;
+mod stream;
 mod table;
 use std::fs;
 use std::path::{Path, PathBuf};
