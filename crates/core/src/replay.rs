@@ -37,6 +37,15 @@ impl Replay {
         Ok(replay)
     }
 
+    /// The branch uses dense output numbering. The unmodified source must
+    /// resume after the last physical sequence, including any skipped rows.
+    pub(crate) fn fork_source(&self, physical: EventSeq) -> Self {
+        Self {
+            sequence: Some(physical),
+            ..self.clone()
+        }
+    }
+
     pub fn describe_error(&self, event: &OrderEvent, cause: RunError) -> String {
         let remaining = self
             .books

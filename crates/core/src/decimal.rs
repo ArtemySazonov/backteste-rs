@@ -59,7 +59,7 @@ impl Decimal {
         Self { coefficient, scale }
     }
 
-    fn from_wide(mut coefficient: BigInt, mut scale: u32) -> Result<Self, DecimalError> {
+    pub(crate) fn from_wide(mut coefficient: BigInt, mut scale: u32) -> Result<Self, DecimalError> {
         while scale > 0 && &coefficient % 10u8 == BigInt::ZERO {
             coefficient /= 10u8;
             scale -= 1;

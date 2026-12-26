@@ -230,3 +230,62 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn protection_keeps_valid_prices_when_intermediate_values_exceed_decimal_range() {
+    let smallest = Decimal::new(1, MAX_DECIMAL_SCALE).unwrap();
+    let largest = Decimal::new(i128::MAX, 0).unwrap();
+    let fraction = Decimal::new(5, 2).unwrap();
+    let whole = |n| Decimal::new(n, 0).unwrap();
+    for (side, expected) in [(Side::Buy, 105), (Side::Sell, 95)] {
+        // The number of ticks can be wider than the final price.
+        assert_eq!(
+            protective_limit(side, whole(100), fraction, smallest),
+            Ok(whole(expected))
+        );
+        // A sub-tick distance still admits the reference tick itself.
+        for value in [smallest, largest] {
+            assert_eq!(protective_limit(side, value, fraction, value), Ok(value));
+        }
+        assert_eq!(
+            protective_limit(
+                side,
+                smallest,
+                fraction,
+                smallest.checked_mul_u64(2).unwrap()
+            ),
+            Err(ExecutionError::InvalidPrice)
+        );
+    }
+    assert_eq!(
+        protective_limit(Side::Buy, largest, fraction, whole(1)),
+        Err(ExecutionError::Overflow)
+    );
+}
+
+proptest! {
+    #[test]
+    fn protection_matches_integer_oracle_at_maximum_scale(
+        price in 1_u64..1_000_000,
+        step in 1_u64..10_000,
+        bps in 0_u64..10_000,
+    ) {
+        let d = |n: u64| Decimal::new(n.into(), MAX_DECIMAL_SCALE).unwrap();
+        let fraction = Decimal::new(bps.into(), 4).unwrap();
+        for side in [Side::Buy, Side::Sell] {
+            let ticks = match side {
+                Side::Buy => price * (10_000 + bps) / (step * 10_000),
+                Side::Sell => (price * (10_000 - bps)).div_ceil(step * 10_000),
+            };
+            let valid = match side {
+                Side::Buy => ticks * step >= price,
+                Side::Sell => ticks * step <= price,
+            };
+            let expected = valid.then(|| d(ticks * step)).ok_or(ExecutionError::InvalidPrice);
+            prop_assert_eq!(
+                protective_limit(side, d(price), fraction, d(step)),
+                expected,
+            );
+        }
+    }
+}

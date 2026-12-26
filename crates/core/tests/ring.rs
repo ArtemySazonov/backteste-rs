@@ -333,3 +333,73 @@ fn rematching_uses_identical_price_time_priority_across_displacements() {
         assert_eq!(continuation(ring(capacity, 2)), expected);
     }
 }
+
+fn physical(ordinal: u64, sequence: u64) -> OrderEvent {
+    OrderEvent {
+        sequence: EventSeq(sequence),
+        ..add(ordinal, Side::Sell, "101".parse().unwrap(), 1)
+    }
+}
+
+#[test]
+fn dense_branch_output_cannot_hide_a_duplicate_or_regressing_source_row() {
+    for backend in [OrderBookBackend::Tree, ring(1, 2)] {
+        let config = ReplayConfig {
+            book_backend: backend,
+            ..ReplayConfig::default()
+        };
+        for numbers in [vec![0], vec![81, 81], vec![81, 77]] {
+            let prefix: Vec<_> = numbers
+                .into_iter()
+                .enumerate()
+                .map(|(i, n)| physical(i as u64 + 1, n))
+                .collect();
+            let result = HistoryBranch::load(
+                &mut Rows(prefix.into_iter()),
+                &instruments(),
+                2,
+                config.clone(),
+                10,
+                |_| Ok(()),
+            );
+            assert!(matches!(result, Err(message) if message.contains("sequence")));
+        }
+    }
+}
+
+#[test]
+fn first_continuation_row_must_follow_physical_prefix_despite_sequence_gaps() {
+    for backend in [OrderBookBackend::Tree, ring(1, 2)] {
+        for next in [77, 81, 93] {
+            let mut prefix = Rows(vec![physical(1, 51), physical(2, 81)].into_iter());
+            let mut output = Vec::new();
+            let mut emit = |event: &OrderEvent| {
+                output.push(event.sequence.0);
+                Ok(())
+            };
+            let mut branch = HistoryBranch::load_continuing(
+                &mut prefix,
+                &instruments(),
+                2,
+                ReplayConfig {
+                    book_backend: backend,
+                    ..ReplayConfig::default()
+                },
+                10,
+                &mut emit,
+            )
+            .unwrap();
+            let mut suffix = Rows(vec![physical(3, next)].into_iter());
+            let result = branch.advance(&mut suffix, 3, &mut emit);
+            if next > 81 {
+                result.unwrap();
+                branch.finish().unwrap();
+                assert_eq!(output, [1, 2, 3]);
+            } else {
+                assert!(result.unwrap_err().contains("Sequence"));
+                assert!(branch.finish().is_err());
+                assert_eq!(output, [1, 2]);
+            }
+        }
+    }
+}

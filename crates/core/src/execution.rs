@@ -37,21 +37,58 @@ pub fn protective_limit(
     if reference <= zero || tick <= zero || fraction < zero || fraction >= one {
         return Err(ExecutionError::InvalidPrice);
     }
+    let price = match rounded_boundary(side, reference, fraction, tick) {
+        Err(DecimalError::Overflow) => wide_boundary(side, reference, fraction, tick)?,
+        result => result?,
+    };
+    if (side == Side::Buy && price < reference) || (side == Side::Sell && price > reference) {
+        return Err(ExecutionError::InvalidPrice);
+    }
+    Ok(price)
+}
+
+fn rounded_boundary(
+    side: Side,
+    reference: Decimal,
+    fraction: Decimal,
+    tick: Decimal,
+) -> Result<Decimal, DecimalError> {
     let distance = reference.checked_mul(fraction)?;
     let boundary = match side {
         Side::Buy => reference.checked_add(distance)?,
         Side::Sell => reference.checked_sub(distance)?,
     };
     let rounded = boundary.checked_div(tick, 0)?.checked_mul(tick)?;
-    let price = if side == Side::Sell && rounded < boundary {
-        rounded.checked_add(tick)?
+    if side == Side::Sell && rounded < boundary {
+        rounded.checked_add(tick)
     } else {
-        rounded
-    };
-    if (side == Side::Buy && price < reference) || (side == Side::Sell && price > reference) {
-        return Err(ExecutionError::InvalidPrice);
+        Ok(rounded)
     }
-    Ok(price)
+}
+
+/// A sub-tick distance or a very large tick count can exceed Decimal
+/// even when the final limit fits. Keep the ratio exact until rounding.
+#[cold]
+fn wide_boundary(
+    side: Side,
+    reference: Decimal,
+    fraction: Decimal,
+    tick: Decimal,
+) -> Result<Decimal, DecimalError> {
+    use num_bigint::BigInt;
+
+    let power = |scale| BigInt::from(10u8).pow(scale);
+    let factor = match side {
+        Side::Buy => power(fraction.scale()) + fraction.coefficient(),
+        Side::Sell => power(fraction.scale()) - fraction.coefficient(),
+    };
+    let numerator = factor * reference.coefficient() * power(tick.scale());
+    let denominator = power(reference.scale() + fraction.scale()) * tick.coefficient();
+    let count = match side {
+        Side::Buy => numerator / denominator,
+        Side::Sell => (numerator + &denominator - 1u8) / denominator,
+    };
+    Decimal::from_wide(count * tick.coefficient(), tick.scale())
 }
 
 /// Quote a market or inclusive IOC order without a portfolio. No inventory or

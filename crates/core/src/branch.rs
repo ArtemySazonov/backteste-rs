@@ -93,7 +93,8 @@ impl HistoryBranch {
             let matcher = Matcher::with_backend(config.book_backend).map_err(|e| e.0)?;
             matchers.insert(id.clone(), matcher);
         }
-        let mut sequence = 0;
+        let mut sequence = 0_u64;
+        let mut physical = EventSeq(0);
         while let Some(mut event) = source.next_event().map_err(|e| e.0)? {
             if event.timestamp.micros_since_midnight > cutoff {
                 if continuing {
@@ -107,9 +108,16 @@ impl HistoryBranch {
             let Some(matcher) = matchers.get_mut(&event.instrument) else {
                 continue;
             };
-            // Selected rows form a standalone, densely numbered order log.
-            let physical = event.sequence;
-            event.sequence = EventSeq(sequence + 1);
+            // Validate physical order before assigning dense output numbers.
+            // A filtered source can start late or have arbitrarily large gaps.
+            if event.sequence <= physical {
+                return Err(format!(
+                    "source sequence {} must increase after {}",
+                    event.sequence.0, physical.0
+                ));
+            }
+            physical = event.sequence;
+            event.sequence = EventSeq(sequence.checked_add(1).ok_or("history sequence overflow")?);
             ledger
                 .apply(&event, &config, max_live_orders)
                 .map_err(|err| {
@@ -125,7 +133,7 @@ impl HistoryBranch {
         }
         ledger.check_pairs("cutoff splits a trade pair")?;
         let original = continuing.then(|| Original {
-            ledger: ledger.clone(),
+            ledger: ledger.fork_source(physical),
             replaced: HashSet::new(),
             skipped_cancels: 0,
         });
