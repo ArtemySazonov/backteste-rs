@@ -2,8 +2,8 @@
 //! The inherited prefix is a ledger. Only explicit commands and subsequent
 //! source adds can initiate matches. Paper fills are independent of this book.
 use crate::{
-    Book, Decimal, EventSeq, InstrumentId, OrderAction, OrderEvent, OrderId, Side, Timestamp,
-    TradeId,
+    Book, ConfigError, Decimal, EventSeq, InstrumentId, OrderAction, OrderBookBackend, OrderEvent,
+    OrderId, Side, Timestamp, TradeId,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -37,6 +37,14 @@ pub struct Matcher {
 }
 
 impl Matcher {
+    /// FIFO queues are independent of the selected price-level store.
+    pub fn with_backend(backend: OrderBookBackend) -> Result<Self, ConfigError> {
+        Ok(Self {
+            book: Book::with_backend(backend)?,
+            ..Self::default()
+        })
+    }
+
     /// Consume an already validated historical prefix for one instrument.
     /// The caller must finish all pending trade pairs before the first command.
     pub fn ingest(&mut self, event: &OrderEvent) -> Result<(), String> {
@@ -328,11 +336,14 @@ mod tests {
     fn market_respects_price_then_arrival_and_emits_replayable_pairs() {
         let mut matcher = Matcher::default();
         let symbol = InstrumentId("TEST".into());
-        let mut replay = Replay::new(&[InstrumentConfig {
-            id: symbol.clone(),
-            price_scale: 2,
-            quantity_scale: 0,
-        }])
+        let mut replay = Replay::new(
+            &[InstrumentConfig {
+                id: symbol.clone(),
+                price_scale: 2,
+                quantity_scale: 0,
+            }],
+            OrderBookBackend::Tree,
+        )
         .unwrap();
         let config = ReplayConfig::default();
         let mut history = vec![

@@ -11,9 +11,29 @@
 
 Implement `EventSource` to supply a new feed. The provider owns decoding and assigns increasing physical record sequences. The core has no Python, CSV or Parquet dependency. Use `BacktestEngine::run_session` with a `ResultSink` for streamed results or `storage::pipeline::run_archives` for the dated MOEX workflow. A failed sink aborts replay. The storage layer stages files in the destination's parent and renames the directory only after all tables and the summary finish. A hard process kill can leave a hidden staging directory.
 
+## L3 storage
+
+Ordered trees are the default. Use a ring when many updates concentrate on a narrow grid. Both implementations retain the complete book. The highest bid, lowest ask, depth, order counts and simulator quotes use the same price priority. Branch matching also retains its original FIFO queues.
+
+```rust
+use backteste_rs_core::{Book, OrderBookBackend, ReplayConfig};
+
+let backend = OrderBookBackend::Ring { capacity: 1024, price_scale: 2 };
+let book = Book::with_backend(backend).unwrap();
+let replay = ReplayConfig { book_backend: backend, ..ReplayConfig::default() };
+assert_eq!(book.backend(), replay.book_backend);
+```
+
+Pass `replay` to the historical, incremental, feature or history branch constructor. Daily resets preserve the selection. For Python, use `ring_capacity` and optionally `ring_price_scale` on `BacktestConfig`, `FeatureConfig` for standalone feature export, or `AlternativeHistory`. In a combined run the backtest configuration owns the book. Python defaults the grid to the largest configured instrument scale. Omitting both options selects trees.
+
+- Each side has `capacity` circular slots, one per price increment of `10^(-price_scale)`. The grid scale is between 0 and 38. Capacity can be as small as one. A bitmap locates occupied slots across wraparound. Inside the window, resident quantities update by direct indexing.
+- A better price rotates the window. Only displaced levels move into an ordered overflow map. Even a gap of billions of ticks visits at most one window of bitmap words, plus the displaced levels. Distant prices, values between grid points and decimals too wide for an integer tick coordinate keep their original exact prices in overflow. A displaced level can stay there until its last order leaves. Sorted reads merge both stores lazily.
+- Capacity limits the dense allocation. Across one replay, `capacity × number of instruments` cannot exceed 1,048,576 per side, checked before allocation. On 64-bit Linux, 1,024 slots on each side reserve about 96 KiB per instrument, plus bitmaps, sparse levels and the common order index. Continuation can retain three books per instrument. The separate `max_live_orders` limit still rejects an excess add explicitly.
+- Benchmark both choices on representative data. A wide or highly fragmented book can spend more time managing sparse prices than it saves on indexed updates. [Benchmark guide](../benchmarks/README.md) and [differential tests](../crates/core/tests/ring.rs).
+
 ## L3 book and observation boundaries
 
-`OrderBook::apply` updates a single historical order. Each instrument has a hash map keyed by side and order ID, ordered price maps and per-level counts. Adds, trades and cancels update aggregate depth in logarithmic time in the number of price levels. A cancel must match the remaining quantity. Both trade and cancel rows must reference the original order price. Zero-price historical orders are tracked and appear in snapshots, but cannot supply liquidity or set quotes. Opening completeness remains `UnknownStartup`.
+`OrderBook::apply` updates a single historical order. Each instrument has a hash map keyed by side and order ID, a selectable price index and per-level counts. A cancel must match the remaining quantity. Both trade and cancel rows must reference the original order price. Zero-price historical orders are tracked and appear in snapshots, but cannot supply liquidity or set quotes. Opening completeness remains `UnknownStartup`.
 
 The replay engine handles trades by (instrument, trade ID). It checks side, quantity and trade price and reserves a completed-ID slot before accepting a first leg. Ledger changes follow physical row order. No strategy, feature row, external order or snapshot can observe a partially reconciled pair. An unfinished pair at EOF aborts the day. Decreasing intraday time or non-increasing sequence also fails. Timestamp ties preserve input order.
 

@@ -4,6 +4,8 @@ Replay MOEX equity and currency Full Orders Logs (type A), simulate market and i
 
 Rust consumers can also use the [incremental L3 and L2, clocks and multi-asset ledger APIs](docs/incremental.md) introduced in 0.2.0.
 
+[Compose native strategies](docs/blocks.md) from reusable time schedules, exact volume signals, protective price limits and paper execution. The examples cover time-weighted average price (TWAP), an event trigger and a basic depth threshold.
+
 ## Get started
 
 Use stable Rust and a Python virtual environment. The extension has no required Python runtime dependencies. Install PyArrow for Python feature callbacks and to read the examples' output.
@@ -39,7 +41,8 @@ instruments = [("SBER", 2, 0), ("GAZP", 2, 0)]
 config = bt.BacktestConfig(
     instruments, "1000000", fee_rate="0.0005", observation="each_record",
     strategies=[
-        bt.Strategy.imbalance("SBER", depth=5, threshold="0.6", quantity=10),
+        bt.Strategy.twap("SBER", "buy", 100, start="100000000", end="110000000",
+                         slices=6, lot_size=10, limit_price="311.50"),
         bt.Strategy("once_after_events", 500, "GAZP", "buy", 2, limit_price="150"),
     ],
 )
@@ -52,6 +55,10 @@ print(engine.snapshot("SBER", depth=5).bids)
 Pass cash, rates, thresholds and prices as decimal strings. Instrument tuples hold symbol, price scale and quantity scale. Scales are metadata. Quantities are integer feed units, and the engine assumes a shared RUB account with no FX or lot conversion.
 
 The reader streams ZIP members directly into the parser. Source archives stay intact and no unpacked logs are created. Daily sessions run in date order. Books and trade IDs reset, while cash, inventory, marks, strategy state and the selected event counter continue. All rows are parsed. Only configured symbols enter replay, and the report counts skipped rows.
+
+## Optional L3 price ring
+
+Set `ring_capacity=1024, ring_price_scale=2` on `BacktestConfig`, standalone `FeatureConfig` or `AlternativeHistory` to keep a moving window of cent prices on each side. The default uses ordered trees. Both retain all live orders through large price jumps. Sparse overflow keeps distant and off-grid levels tradable. See [storage, memory limits and Rust configuration](docs/core.md#l3-storage).
 
 ## Features without trading
 

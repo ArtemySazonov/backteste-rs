@@ -2,6 +2,8 @@
 mod config;
 mod history;
 mod reports;
+mod strategy;
+use strategy::Strategy;
 
 use arrow_array::RecordBatch;
 use arrow_pyarrow::{FromPyArrow, ToPyArrow};

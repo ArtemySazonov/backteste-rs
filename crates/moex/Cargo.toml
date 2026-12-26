@@ -1,6 +1,6 @@
 [package]
 name = "backteste-rs-moex"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [lib]
@@ -8,7 +8,7 @@ name = "backteste_rs_moex"
 path = "src/lib.rs"
 
 [dependencies]
-backteste-rs-core = { path = "../core" }
+backteste-rs-core = { version = "=0.3.0", path = "../core" }
 chrono = { version = "0.4", default-features = false }
 csv-core = "0.1"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -1,11 +1,11 @@
 [package]
 name = "backteste-rs-storage"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [dependencies]
-backteste-rs-moex = { path = "../moex" }
-backteste-rs-core = { path = "../core" }
+backteste-rs-moex = { version = "=0.3.0", path = "../moex" }
+backteste-rs-core = { version = "=0.3.0", path = "../core" }
 arrow-array = "60.2"
 arrow-schema = "60.2"
 parquet = { version = "60.2", default-features = false, features = ["arrow","zstd"] }

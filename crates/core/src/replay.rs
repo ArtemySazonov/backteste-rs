@@ -16,13 +16,20 @@ pub(crate) struct Replay {
 }
 
 impl Replay {
-    pub fn new(instruments: &[InstrumentConfig]) -> Result<Self, ConfigError> {
+    pub fn new(
+        instruments: &[InstrumentConfig],
+        backend: OrderBookBackend,
+    ) -> Result<Self, ConfigError> {
+        backend.validate(instruments.len())?;
         let mut replay = Self::default();
         for i in instruments {
             if i.id.0.trim().is_empty()
                 || i.price_scale > MAX_DECIMAL_SCALE
                 || i.quantity_scale > MAX_DECIMAL_SCALE
-                || replay.books.insert(i.id.clone(), Book::default()).is_some()
+                || replay
+                    .books
+                    .insert(i.id.clone(), Book::with_backend(backend)?)
+                    .is_some()
             {
                 return Err(ConfigError("invalid or duplicate instrument".into()));
             }

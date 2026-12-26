@@ -1,7 +1,7 @@
 use backteste_rs_core::{
-    BacktestConfig, BacktestEngine, Decimal, EventSeq, EventSource, FeedError, InstrumentConfig,
-    InstrumentId, ObservationBoundary, OrderAction, OrderEvent, OrderId, ReplayConfig, Side,
-    Timestamp, TradeId,
+    BacktestConfig, BacktestEngine, Book, Decimal, EventSeq, EventSource, FeedError,
+    InstrumentConfig, InstrumentId, ObservationBoundary, OrderAction, OrderBookBackend, OrderEvent,
+    OrderId, ReplayConfig, Side, Timestamp, TradeId,
 };
 use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use std::hint::black_box;
@@ -86,5 +86,87 @@ fn benchmark(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, benchmark);
+/// Keep the old band live while a new band arrives, then cancel old orders
+/// by ID. Both workloads do identical work apart from the size of the move.
+fn depth_events(jump: bool) -> Vec<OrderEvent> {
+    let mut rows = Vec::new();
+    let mut previous = Vec::new();
+    for block in 0..128 {
+        let center = if jump && block % 2 == 1 {
+            100_000_000
+        } else {
+            10_000 + block
+        };
+        let mut current = Vec::new();
+        for n in 0..OPEN_ORDERS {
+            let buy = n % 2 == 0;
+            let offset = i128::from(n / 2 + 1);
+            let id = (rows.len() + 1) as u64;
+            let event = OrderEvent {
+                sequence: EventSeq(id),
+                instrument: InstrumentId("TEST".into()),
+                side: if buy { Side::Buy } else { Side::Sell },
+                timestamp: Timestamp {
+                    raw: String::new(),
+                    micros_since_midnight: id,
+                },
+                order_id: OrderId(id),
+                action: OrderAction::Add,
+                price: Decimal::new(center + if buy { -offset } else { offset }, 2).unwrap(),
+                volume: 10,
+                trade_id: None,
+                trade_price: None,
+            };
+            current.push(event.clone());
+            rows.push(event);
+        }
+        for event in previous {
+            let id = (rows.len() + 1) as u64;
+            rows.push(OrderEvent {
+                sequence: EventSeq(id),
+                action: OrderAction::Cancel,
+                timestamp: Timestamp {
+                    raw: String::new(),
+                    micros_since_midnight: id,
+                },
+                ..event
+            });
+        }
+        previous = current;
+    }
+    rows
+}
+
+fn price_levels(c: &mut Criterion) {
+    let mut group = c.benchmark_group("l3_depth");
+    for (workload, jump) in [("local", false), ("jumps", true)] {
+        let rows = depth_events(jump);
+        group.throughput(Throughput::Elements(rows.len() as u64));
+        for (name, backend) in [
+            ("tree", OrderBookBackend::Tree),
+            (
+                "ring",
+                OrderBookBackend::Ring {
+                    capacity: 128,
+                    price_scale: 2,
+                },
+            ),
+        ] {
+            group.bench_function(format!("{workload}/{name}"), |b| {
+                b.iter(|| {
+                    let mut book = Book::with_backend(backend).unwrap();
+                    for event in &rows {
+                        book.apply(event).unwrap();
+                        black_box(book.best_bid());
+                        black_box(book.best_ask());
+                    }
+                    assert_eq!(book.order_count(), OPEN_ORDERS as usize);
+                })
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, benchmark, price_levels);
 criterion_main!(benches);

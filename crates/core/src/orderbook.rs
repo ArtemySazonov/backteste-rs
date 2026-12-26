@@ -1,7 +1,57 @@
 //! Single-instrument L3 ledger. All updates are source events. The backtester
 //! owns trade pairing. Paper execution only borrows historical depth.
-use crate::{Decimal, EventSeq, InstrumentId, OrderAction, OrderEvent, OrderId, Side};
-use std::collections::{hash_map::Entry, BTreeMap, HashMap};
+mod levels;
+mod ring;
+
+use crate::{
+    ConfigError, Decimal, EventSeq, InstrumentId, OrderAction, OrderEvent, OrderId, Side,
+    MAX_DECIMAL_SCALE,
+};
+use levels::Levels;
+use serde::{Deserialize, Serialize};
+use std::collections::{hash_map::Entry, HashMap};
+
+/// Bounds resident memory across all instruments in one replay. Sparse
+/// levels and active orders are subject to the normal live order limit.
+pub const MAX_RING_SLOTS_PER_SIDE: usize = 1 << 20;
+
+/// Price-level storage for the exact L3 book. Ring capacity counts ticks on
+/// each side. The decimal grid affects placement only, never price validity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum OrderBookBackend {
+    #[default]
+    Tree,
+    Ring {
+        capacity: usize,
+        price_scale: u32,
+    },
+}
+
+impl OrderBookBackend {
+    /// Validate the complete universe before allocating any price slots.
+    pub fn validate(self, instruments: usize) -> Result<(), ConfigError> {
+        if let Self::Ring {
+            capacity,
+            price_scale,
+        } = self
+        {
+            if capacity == 0
+                || capacity > MAX_RING_SLOTS_PER_SIDE / instruments.max(1)
+                || price_scale > MAX_DECIMAL_SCALE
+            {
+                return Err(ConfigError(format!(
+                    "ring needs positive capacity, at most {MAX_RING_SLOTS_PER_SIDE} slots per side across instruments and price scale 0..={MAX_DECIMAL_SCALE}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_tree(&self) -> bool {
+        matches!(self, Self::Tree)
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BookCompleteness {
@@ -46,8 +96,8 @@ pub struct Book {
     instrument: Option<InstrumentId>,
     orders: HashMap<(Side, OrderId), LiveOrder>,
     counts: HashMap<(Side, Decimal), u64>,
-    pub(crate) bids: BTreeMap<Decimal, u64>,
-    pub(crate) asks: BTreeMap<Decimal, u64>,
+    bids: Levels,
+    asks: Levels,
     pub(crate) sequence: EventSeq,
 }
 
@@ -57,6 +107,20 @@ impl Book {
     /// An empty ledger binds to the instrument of its first accepted event.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Select a storage policy while keeping all L3 validation and identity.
+    pub fn with_backend(backend: OrderBookBackend) -> Result<Self, ConfigError> {
+        backend.validate(1)?;
+        Ok(Self {
+            bids: Levels::new(backend, Side::Buy),
+            asks: Levels::new(backend, Side::Sell),
+            ..Self::default()
+        })
+    }
+
+    pub fn backend(&self) -> OrderBookBackend {
+        self.bids.backend()
     }
 
     pub fn instrument(&self) -> Option<&InstrumentId> {
@@ -113,10 +177,7 @@ impl Book {
                 let Entry::Vacant(slot) = self.orders.entry(key) else {
                     return Err(BookError::ConflictingAdd);
                 };
-                let volume = levels.entry(event.price).or_default();
-                *volume = volume
-                    .checked_add(event.volume)
-                    .ok_or(BookError::Overflow)?;
+                levels.add(event.price, event.volume)?;
                 // Every order has positive volume, so count <= aggregate volume.
                 *self.counts.entry(price_key).or_default() += 1;
                 slot.insert(LiveOrder {
@@ -138,23 +199,17 @@ impl Book {
                     return Err(BookError::InvalidEvent);
                 }
 
-                let volume = levels
-                    .get_mut(&event.price)
-                    .ok_or(BookError::UnknownOrder)?;
                 let count = self
                     .counts
                     .get_mut(&price_key)
                     .ok_or(BookError::UnknownOrder)?;
-                *volume = volume
-                    .checked_sub(event.volume)
-                    .ok_or(BookError::Overfill)?;
+                let empty = levels.reduce(event.price, event.volume)?;
                 order.volume -= event.volume;
                 if order.volume == 0 {
                     slot.remove();
                     *count -= 1;
                 }
-                if *volume == 0 {
-                    levels.remove(&event.price);
+                if empty {
                     self.counts.remove(&price_key);
                 }
             }
@@ -168,17 +223,10 @@ impl Book {
     }
 
     fn sorted_levels(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
-        let mut iter = match side {
-            Side::Buy => self.bids.iter(),
-            Side::Sell => self.asks.iter(),
-        };
-        std::iter::from_fn(move || {
-            let (&price, &visible) = match side {
-                Side::Buy => iter.next_back(),
-                Side::Sell => iter.next(),
-            }?;
-            Some((price, visible))
-        })
+        match side {
+            Side::Buy => self.bids.iter(side),
+            Side::Sell => self.asks.iter(side),
+        }
     }
 
     /// Skip count lookups in strategies that only consume prices and quantities.
@@ -203,10 +251,12 @@ impl Book {
     }
 
     pub fn best_bid(&self) -> Option<Level> {
-        self.levels(Side::Buy).next()
+        let (price, volume) = self.bids.best(Side::Buy)?;
+        Some(self.level(Side::Buy, price, volume))
     }
     pub fn best_ask(&self) -> Option<Level> {
-        self.levels(Side::Sell).next()
+        let (price, volume) = self.asks.best(Side::Sell)?;
+        Some(self.level(Side::Sell, price, volume))
     }
 
     pub fn snapshot(&self, instrument: InstrumentId, complete: BookCompleteness) -> BookSnapshot {
@@ -243,6 +293,7 @@ mod tests {
     use super::*;
     use crate::{Timestamp, TradeId};
     use proptest::prelude::*;
+    use std::collections::BTreeMap;
 
     fn event(
         seq: u64,

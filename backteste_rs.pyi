@@ -20,6 +20,12 @@ class Strategy:
     ) -> None: ...
     @staticmethod
     def imbalance(instrument: str, depth: int, threshold: str, quantity: int) -> Strategy: ...
+    @staticmethod
+    def twap(
+        instrument: str, side: str, quantity: int, *, start: str, end: str,
+        slices: int, lot_size: int = 1, limit_price: Optional[str] = None,
+        repeat_daily: bool = False,
+    ) -> Strategy: ...
 
 class BacktestConfig:
     def __init__(
@@ -30,6 +36,7 @@ class BacktestConfig:
         observation: str = "completed_trade_pair", strategies: Sequence[Strategy] = (),
         completed_trade_pair_limit: int = 1_000_000, max_live_orders: int = 5_000_000,
         *, quote_only: bool = False,
+        ring_capacity: Optional[int] = None, ring_price_scale: Optional[int] = None,
     ) -> None: ...
 
 class FeatureConfig:
@@ -38,6 +45,7 @@ class FeatureConfig:
         depth: int = 5, batch_size: int = 65536, every: int = 1,
         interval_micros: Optional[int] = None, *, pending_trade_pair_limit: int = 100_000,
         completed_trade_pair_limit: int = 1_000_000, max_live_orders: int = 5_000_000,
+        ring_capacity: Optional[int] = None, ring_price_scale: Optional[int] = None,
     ) -> None: ...
 
 class MarketOrder:
@@ -121,6 +129,7 @@ class AlternativeHistory:
         replay_future: bool = False,
         max_live_orders: int = 5_000_000, pending_trade_pair_limit: int = 100_000,
         completed_trade_pair_limit: int = 1_000_000,
+        ring_capacity: Optional[int] = None, ring_price_scale: Optional[int] = None,
     ) -> None: ...
     @property
     def event_count(self) -> int: ...

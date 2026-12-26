@@ -21,6 +21,39 @@ impl ExecutionReport {
 /// Display precision for VWAP, average cost and ratios. Never round cash or fees.
 pub(crate) const PRECISION: u32 = 12;
 
+/// Round an inclusive protection price **towards** the reference so an IOC
+/// never crosses the configured fractional tolerance. Returning an error when
+/// the interval contains no valid tick prevents an accidental market fallback.
+/// This is price arithmetic only. The caller supplies a trusted, current
+/// reference and separately checks the marketability of the resulting limit.
+pub fn protective_limit(
+    side: Side,
+    reference: Decimal,
+    fraction: Decimal,
+    tick: Decimal,
+) -> Result<Decimal, ExecutionError> {
+    let zero = Decimal::default();
+    let one = Decimal::new(1, 0)?;
+    if reference <= zero || tick <= zero || fraction < zero || fraction >= one {
+        return Err(ExecutionError::InvalidPrice);
+    }
+    let distance = reference.checked_mul(fraction)?;
+    let boundary = match side {
+        Side::Buy => reference.checked_add(distance)?,
+        Side::Sell => reference.checked_sub(distance)?,
+    };
+    let rounded = boundary.checked_div(tick, 0)?.checked_mul(tick)?;
+    let price = if side == Side::Sell && rounded < boundary {
+        rounded.checked_add(tick)?
+    } else {
+        rounded
+    };
+    if (side == Side::Buy && price < reference) || (side == Side::Sell && price > reference) {
+        return Err(ExecutionError::InvalidPrice);
+    }
+    Ok(price)
+}
+
 /// Quote a market or inclusive IOC order without a portfolio. No inventory or
 /// cash checks apply, and fees and impact are always zero.
 pub fn quote(

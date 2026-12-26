@@ -59,6 +59,7 @@ fn config(cash: &str) -> BacktestConfig {
         }],
         starting_cash_rub: dec(cash),
         replay: ReplayConfig {
+            book_backend: OrderBookBackend::Tree,
             pending_trade_pair_limit: 8,
             completed_trade_pair_limit: 1_000_000,
             max_execution_reports: DEFAULT_MAX_EXECUTION_REPORTS,
@@ -240,7 +241,8 @@ fn cancel_removes_remaining_quantity_and_unknown_updates_fail() {
         None,
     ))
     .unwrap();
-    assert!(book.bids.is_empty());
+    assert_eq!(book.order_count(), 0);
+    assert!(book.best_bid().is_none());
     assert_eq!(
         book.apply(&event(
             3,

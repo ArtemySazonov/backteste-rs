@@ -15,7 +15,7 @@ mod branch;
 pub use branch::HistoryBranch;
 mod decimal;
 mod execution;
-pub use execution::quote;
+pub use execution::{protective_limit, quote};
 pub mod matching;
 pub use matching::*;
 pub mod features;
@@ -105,6 +105,8 @@ pub struct ImpactModel {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReplayConfig {
+    #[serde(default, skip_serializing_if = "OrderBookBackend::is_tree")]
+    pub book_backend: OrderBookBackend,
     pub pending_trade_pair_limit: usize,
     pub completed_trade_pair_limit: usize,
     pub max_execution_reports: usize,
@@ -116,6 +118,7 @@ pub struct ReplayConfig {
 impl Default for ReplayConfig {
     fn default() -> Self {
         Self {
+            book_backend: OrderBookBackend::Tree,
             pending_trade_pair_limit: 100_000,
             completed_trade_pair_limit: 1_000_000,
             max_execution_reports: DEFAULT_MAX_EXECUTION_REPORTS,

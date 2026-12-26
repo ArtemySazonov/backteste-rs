@@ -94,7 +94,12 @@ fn depth_sums(book: &Book, depth: usize) -> Result<(i128, i128), String> {
     Ok((sum(Side::Buy)?, sum(Side::Sell)?))
 }
 
-pub(crate) fn depth_ratio((bids, asks): (i128, i128)) -> Result<Option<Decimal>, String> {
+/// Exact normalized volume imbalance from aggregated L1, L2 or L3 sizes.
+/// Use the same calculation for recorded and native order book feeds.
+pub fn depth_ratio((bids, asks): (i128, i128)) -> Result<Option<Decimal>, String> {
+    if bids < 0 || asks < 0 {
+        return Err("depth cannot be negative".into());
+    }
     if bids == 0 || asks == 0 {
         return Ok(None);
     }

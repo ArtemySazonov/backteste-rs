@@ -126,6 +126,7 @@ pub fn run_archives<'a>(
                 "impact_per_unit": cfg.replay.impact.per_unit.to_string(),
                 "max_position": cfg.replay.max_position,
                 "max_live_orders": engine.max_live_orders(),
+                "book_backend": cfg.replay.book_backend,
                 "pending_trade_pair_limit": cfg.replay.pending_trade_pair_limit,
                 "completed_trade_pair_limit": cfg.replay.completed_trade_pair_limit,
                 "observation": format!("{:?}",cfg.replay.observation)

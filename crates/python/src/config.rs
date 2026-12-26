@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashSet;
 
 pub type Instruments = Vec<(String, u32, u32)>;
@@ -26,75 +26,33 @@ pub(super) fn instruments_from(specs: &Instruments) -> PyResult<Vec<InstrumentCo
         .collect()
 }
 
-#[pyclass(from_py_object, get_all, frozen)]
-#[derive(Clone)]
-pub struct Strategy {
-    kind: String,
-    after_events: u64,
-    instrument: String,
-    side: String,
-    quantity: u64,
-    depth: usize,
-    threshold: Option<String>,
-    limit_price: Option<String>,
-}
-#[pymethods]
-impl Strategy {
-    #[new]
-    #[pyo3(signature=(kind,after_events,instrument,side,quantity,*,limit_price=None))]
-    fn new(
-        kind: String,
-        after_events: u64,
-        instrument: String,
-        side: String,
-        quantity: u64,
-        limit_price: Option<String>,
-    ) -> PyResult<Self> {
-        super::side(&side)?;
-        if kind != "once_after_events" || quantity == 0 || after_events == 0 {
-            return Err(invalid(
-                "unsupported strategy or invalid threshold/quantity",
-            ));
-        }
-        if let Some(price) = &limit_price {
-            positive_price(price)?;
-        }
-        Ok(Self {
-            kind,
-            after_events,
-            instrument,
-            side,
-            quantity,
-            depth: 0,
-            threshold: None,
-            limit_price,
-        })
-    }
-    #[staticmethod]
-    fn imbalance(
-        instrument: String,
-        depth: usize,
-        threshold: String,
-        quantity: u64,
-    ) -> PyResult<Self> {
-        ImbalanceStrategy::new(
-            InstrumentId(instrument.clone()),
-            depth,
-            decimal(&threshold)?,
-            quantity,
-        )
-        .map_err(|e| invalid(e.0))?;
-        Ok(Self {
-            kind: "imbalance".into(),
-            instrument,
-            depth,
-            threshold: Some(threshold),
-            quantity,
-            after_events: 0,
-            side: "both".into(),
-            limit_price: None,
-        })
-    }
+pub(super) fn book_backend(
+    instruments: &[InstrumentConfig],
+    capacity: Option<usize>,
+    scale: Option<u32>,
+) -> PyResult<OrderBookBackend> {
+    let Some(capacity) = capacity else {
+        return if scale.is_some() {
+            Err(invalid("ring_price_scale requires ring_capacity"))
+        } else {
+            Ok(OrderBookBackend::Tree)
+        };
+    };
+    let price_scale = scale.unwrap_or_else(|| {
+        instruments
+            .iter()
+            .map(|spec| spec.price_scale)
+            .max()
+            .unwrap_or_default()
+    });
+    let backend = OrderBookBackend::Ring {
+        capacity,
+        price_scale,
+    };
+    backend
+        .validate(instruments.len())
+        .map_err(|error| invalid(error.0))?;
+    Ok(backend)
 }
 
 #[pyclass(name = "BacktestConfig", frozen)]
@@ -109,7 +67,7 @@ pub struct BacktestConfigPy {
 impl BacktestConfigPy {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(instruments,starting_cash_rub,fee_rate="0",impact_per_unit="0",pending_trade_pair_limit=100000,max_execution_reports=1000000,max_position=1000000000,observation="completed_trade_pair",strategies=Vec::new(),completed_trade_pair_limit=1000000,max_live_orders=5000000,*,quote_only=false))]
+    #[pyo3(signature=(instruments,starting_cash_rub,fee_rate="0",impact_per_unit="0",pending_trade_pair_limit=100000,max_execution_reports=1000000,max_position=1000000000,observation="completed_trade_pair",strategies=Vec::new(),completed_trade_pair_limit=1000000,max_live_orders=5000000,*,quote_only=false,ring_capacity=None,ring_price_scale=None))]
     fn new(
         instruments: Instruments,
         starting_cash_rub: &str,
@@ -123,6 +81,8 @@ impl BacktestConfigPy {
         completed_trade_pair_limit: usize,
         max_live_orders: usize,
         quote_only: bool,
+        ring_capacity: Option<usize>,
+        ring_price_scale: Option<u32>,
     ) -> PyResult<Self> {
         let instruments = instruments_from(&instruments)?;
         if pending_trade_pair_limit == 0
@@ -162,6 +122,7 @@ impl BacktestConfigPy {
             return Err(invalid("cash, fee and impact must be nonnegative"));
         }
         let replay = ReplayConfig {
+            book_backend: book_backend(&instruments, ring_capacity, ring_price_scale)?,
             pending_trade_pair_limit,
             completed_trade_pair_limit,
             max_execution_reports,
@@ -195,33 +156,11 @@ impl BacktestConfigPy {
         engine
             .set_max_live_orders(self.max_live_orders)
             .map_err(|e| invalid(e.0))?;
-        let mut specs = Vec::new();
-        for s in &self.strategies {
-            let instrument = InstrumentId(s.instrument.clone());
-            if let Some(threshold) = &s.threshold {
-                engine.add_strategy(
-                    ImbalanceStrategy::new(instrument, s.depth, decimal(threshold)?, s.quantity)
-                        .map_err(|e| invalid(e.0))?,
-                );
-            } else {
-                let order = MarketOrder {
-                    instrument,
-                    side: side(&s.side)?,
-                    quantity: s.quantity,
-                };
-                let limit = s.limit_price.as_deref().map(positive_price).transpose()?;
-                engine.add_strategy(AfterEvents {
-                    count: s.after_events,
-                    request: Some(Request { order, limit }),
-                });
-            }
-            specs.push(json!({
-                "kind": s.kind, "instrument": s.instrument,
-                "after_events": s.after_events, "side": s.side,
-                "quantity": s.quantity, "depth": s.depth,
-                "threshold": s.threshold, "limit_price": s.limit_price
-            }));
-        }
+        let specs = self
+            .strategies
+            .iter()
+            .map(|strategy| strategy.install(&mut engine))
+            .collect::<PyResult<_>>()?;
         Ok((engine, specs))
     }
 }
@@ -239,7 +178,7 @@ pub struct FeatureConfigPy {
 impl FeatureConfigPy {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(instruments,features=None,depth=5,batch_size=65536,every=1,interval_micros=None,*,pending_trade_pair_limit=100000,completed_trade_pair_limit=1000000,max_live_orders=5000000))]
+    #[pyo3(signature=(instruments,features=None,depth=5,batch_size=65536,every=1,interval_micros=None,*,pending_trade_pair_limit=100000,completed_trade_pair_limit=1000000,max_live_orders=5000000,ring_capacity=None,ring_price_scale=None))]
     fn new(
         instruments: Instruments,
         features: Option<Vec<String>>,
@@ -250,6 +189,8 @@ impl FeatureConfigPy {
         pending_trade_pair_limit: usize,
         completed_trade_pair_limit: usize,
         max_live_orders: usize,
+        ring_capacity: Option<usize>,
+        ring_price_scale: Option<u32>,
     ) -> PyResult<Self> {
         let instruments = instruments_from(&instruments)?;
         if !(1..=1_048_576).contains(&batch_size)
@@ -269,6 +210,7 @@ impl FeatureConfigPy {
         };
         config.validate().map_err(invalid)?;
         let replay = ReplayConfig {
+            book_backend: book_backend(&instruments, ring_capacity, ring_price_scale)?,
             pending_trade_pair_limit,
             completed_trade_pair_limit,
             observation: ObservationBoundary::EachRecord,

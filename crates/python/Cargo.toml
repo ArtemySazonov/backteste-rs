@@ -1,6 +1,6 @@
 [package]
 name = "backteste-rs-python"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [lib]
@@ -8,10 +8,10 @@ name = "backteste_rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-backteste-rs-core = { path = "../core" }
-backteste-rs-moex = { path = "../moex" }
+backteste-rs-core = { version = "=0.3.0", path = "../core" }
+backteste-rs-moex = { version = "=0.3.0", path = "../moex" }
 pyo3 = { version = "0.29", features = ["extension-module"] }
-backteste-rs-storage = { path = "../storage" }
+backteste-rs-storage = { version = "=0.3.0", path = "../storage" }
 arrow-pyarrow = "60.2"
 arrow-array = "60.2"
 arrow-schema = "60.2"

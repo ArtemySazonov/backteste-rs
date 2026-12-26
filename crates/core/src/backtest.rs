@@ -47,6 +47,7 @@ pub struct BacktestEngine {
     executions: Vec<ExecutionReport>,
     rejections: Vec<(u64, MarketOrder, ExecutionError)>,
     stats: RunStats,
+    sessions: u64,
     poisoned: bool,
     max_live_orders: usize,
 }
@@ -98,7 +99,7 @@ impl BacktestEngine {
                 "invalid instruments, limits, starting cash, fee or impact".into(),
             ));
         }
-        let replay = Replay::new(&config.instruments)?;
+        let replay = Replay::new(&config.instruments, cfg.book_backend)?;
         let mut engine = Self {
             config,
             replay,
@@ -108,6 +109,7 @@ impl BacktestEngine {
             executions: vec![],
             rejections: vec![],
             stats: RunStats::default(),
+            sessions: 0,
             poisoned: false,
             max_live_orders: 5_000_000,
         };
@@ -270,13 +272,19 @@ impl BacktestEngine {
         self.apply(&e)
     }
 
-    fn observe(&mut self, sink: &mut Option<&mut dyn ResultSink>) -> Result<(), RunError> {
+    fn observe(
+        &mut self,
+        updated: &InstrumentId,
+        sink: &mut Option<&mut dyn ResultSink>,
+    ) -> Result<(), RunError> {
         let Some(portfolio) = self.portfolio.as_ref() else {
             return Ok(());
         };
         let seq = self.stats.event_count;
         let micros = self.replay.micros;
         let view = Observation {
+            session: self.sessions.max(1),
+            updated,
             books: &self.replay.books,
             quote_only: self.quote_only,
             positions: portfolio.positions(),
@@ -285,13 +293,15 @@ impl BacktestEngine {
             micros,
         };
         let mut orders = Vec::new();
-        for strategy in &mut self.strategies {
+        for (index, strategy) in self.strategies.iter_mut().enumerate() {
             if let Some(request) = strategy.decide(&view).map_err(RunError::Feature)? {
-                orders.push(request);
+                orders.push((index, request));
             }
         }
-        for Request { order, limit } in orders {
-            let result = self.execute(&order, limit, sink.is_none());
+        for (index, request) in orders {
+            let result = self.execute(&request.order, request.limit, sink.is_none());
+            self.strategies[index].on_execution(&request, result.as_ref());
+            let Request { order, limit } = request;
             if let Some(out) = sink.as_deref_mut() {
                 out.execution(seq, micros, &order, limit, result.as_ref())
                     .map_err(RunError::Output)?;
@@ -361,6 +371,7 @@ impl BacktestEngine {
     }
 
     pub fn run<S: EventSource>(&mut self, mut source: S) -> Result<RunReport, RunError> {
+        self.sessions = self.sessions.max(1);
         self.process::<FeatureState>(&mut source, None, None, false)?;
         Ok(RunReport {
             executions: self.executions.clone(),
@@ -391,7 +402,12 @@ impl BacktestEngine {
             return Err(RunError::Poisoned);
         }
         self.replay.finish()?;
-        self.replay = Replay::new(&self.config.instruments).map_err(RunError::Config)?;
+        self.replay = Replay::new(&self.config.instruments, self.config.replay.book_backend)
+            .map_err(RunError::Config)?;
+        self.sessions = self
+            .sessions
+            .checked_add(1)
+            .ok_or(RunError::Book(BookError::Overflow))?;
         self.process::<F>(source, Some(sink), features, true)
     }
 
@@ -417,11 +433,15 @@ impl BacktestEngine {
         features: Option<&FeatureConfig>,
         filter: bool,
     ) -> Result<(), RunError> {
-        let mut states = HashMap::new();
+        // Stable indices coalesce updates in first-seen order while a trade
+        // pair is pending, without cloning symbols or scanning a dirty list.
+        let mut indices = HashMap::new();
+        let mut states = Vec::new();
         if let Some(cfg) = features {
             cfg.validate().map_err(RunError::Feature)?;
             for id in self.replay.books.keys() {
-                states.insert(id.clone(), F::default());
+                indices.insert(id.clone(), states.len());
+                states.push((id.clone(), F::default(), false));
             }
         }
         let mut dirty = Vec::new();
@@ -438,10 +458,12 @@ impl BacktestEngine {
                     error
                 }
             })?;
-            if let Some(state) = states.get_mut(&e.instrument) {
+            if let Some(&index) = indices.get(&e.instrument) {
+                let (_, state, pending) = &mut states[index];
                 state.ingest(&e, completed).map_err(RunError::Feature)?;
-                if !dirty.contains(&e.instrument) {
-                    dirty.push(e.instrument);
+                if !*pending {
+                    dirty.push(index);
+                    *pending = true;
                 }
             }
             if !self.replay.ready() {
@@ -449,21 +471,21 @@ impl BacktestEngine {
             }
             // Feature cadence is independent of the strategy observation policy.
             if let (Some(cfg), Some(out)) = (features, sink.as_deref_mut()) {
-                for id in dirty.drain(..) {
-                    let row = states
-                        .get_mut(&id)
-                        .unwrap()
-                        .sample(cfg, &self.replay.books[&id], self.replay.micros)
+                for index in dirty.drain(..) {
+                    let (id, state, pending) = &mut states[index];
+                    *pending = false;
+                    let row = state
+                        .sample(cfg, &self.replay.books[id], self.replay.micros)
                         .map_err(RunError::Feature)?;
                     if let Some(row) = row {
-                        out.feature(self.stats.event_count, self.replay.micros, &id, row)
+                        out.feature(self.stats.event_count, self.replay.micros, id, row)
                             .map_err(RunError::Output)?;
                         self.stats.features += 1;
                     }
                 }
             }
             if completed || self.config.replay.observation == ObservationBoundary::EachRecord {
-                self.observe(&mut sink)?;
+                self.observe(&e.instrument, &mut sink)?;
                 last_equity = Some(self.stats.event_count);
             }
         }

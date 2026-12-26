@@ -1,3 +1,7 @@
+//! Borrowed observations, execution feedback and small native examples.
+mod twap;
+pub use twap::{TimeSlice, Twap, TwapCursor, TwapSchedule};
+
 use crate::*;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StrategySpec {
@@ -56,6 +60,10 @@ impl StrategyFactory {
 /// The borrowed view keeps strategy evaluation free of full-book copies.
 /// All strategies observe the same portfolio before any of their orders execute.
 pub struct Observation<'a> {
+    /// One-based session ordinal, independent of exchange dates.
+    pub session: u64,
+    /// Instrument of the row that released this safe observation.
+    pub updated: &'a InstrumentId,
     pub quote_only: bool,
     pub books: &'a HashMap<InstrumentId, Book>,
     pub positions: &'a HashMap<InstrumentId, u64>,
@@ -72,6 +80,15 @@ pub struct Request {
 
 pub trait NativeStrategy: Send {
     fn decide(&mut self, view: &Observation<'_>) -> Result<Option<Request>, String>;
+
+    /// Only the submitting strategy receives this result. All decisions for
+    /// the current observation have already been collected. No book is copied.
+    fn on_execution(
+        &mut self,
+        _request: &Request,
+        _result: Result<&ExecutionReport, &ExecutionError>,
+    ) {
+    }
 }
 
 pub struct AfterEvents {
