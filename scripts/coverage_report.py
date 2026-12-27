@@ -33,7 +33,7 @@ def export(run, report, sources):
     tools = tool_directory()
     merged = run / "tests.profdata"
     subprocess.run(
-        [tools / "llvm-profdata", "merge", "-sparse", *run.glob("test-*.profraw"), "-o", merged],
+        [tools / "llvm-profdata", "merge", *run.glob("test-*.profraw"), "-o", merged],
         check=True,
     )
     extension, *tests = objects(run / "binaries.jsonl")

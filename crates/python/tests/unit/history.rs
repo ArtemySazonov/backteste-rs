@@ -4,7 +4,7 @@ use super::*;
 /// borrow. Even a property read must fail promptly during that interval.
 #[test]
 fn getters_reject_reentrant_access_and_can_be_read_after_release() {
-    Python::initialize();
+    crate::tests::initialize_python();
     Python::attach(|py| {
         let history = Bound::new(
             py,

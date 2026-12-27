@@ -12,11 +12,9 @@ fn book_rejects_invalid_sequence_duplicate_orders_and_overfills() {
     let duplicate = super::event(2, "X", Side::Buy, 1, OrderAction::Add, "10", 1, None);
     assert_eq!(book.apply(&duplicate), Err(BookError::ConflictingAdd));
 
-    let wrong_side =
-        super::event(2, "X", Side::Sell, 1, OrderAction::Trade, "10", 1, Some(4));
+    let wrong_side = super::event(2, "X", Side::Sell, 1, OrderAction::Trade, "10", 1, Some(4));
     assert_eq!(book.apply(&wrong_side), Err(BookError::UnknownOrder));
-    let partial_cancel =
-        super::event(2, "X", Side::Buy, 1, OrderAction::Cancel, "10", 1, None);
+    let partial_cancel = super::event(2, "X", Side::Buy, 1, OrderAction::Cancel, "10", 1, None);
     assert_eq!(book.apply(&partial_cancel), Err(BookError::Overfill));
     let overfill = super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "10", 3, Some(4));
     assert_eq!(book.apply(&overfill), Err(BookError::Overfill));

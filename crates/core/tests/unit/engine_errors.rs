@@ -57,8 +57,7 @@ fn engine_validates_instrument_sequence_timestamp_and_trade_fields() {
 
     let missing_id = super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, None);
     assert_eq!(engine.apply_event(missing_id), Err(RunError::InvalidTrade));
-    let mut missing_price =
-        super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, Some(7));
+    let mut missing_price = super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, Some(7));
     missing_price.trade_price = None;
     assert_eq!(
         engine.apply_event(missing_price),
@@ -109,10 +108,7 @@ fn strategy_execution_failure_is_returned_and_poisons_engine() {
         engine.run(super::Source(vec![event])),
         Err(RunError::Execution(crate::ExecutionError::InsufficientCash))
     );
-    assert_eq!(
-        engine.run(super::Source(vec![])),
-        Err(RunError::Poisoned)
-    );
+    assert_eq!(engine.run(super::Source(vec![])), Err(RunError::Poisoned));
 }
 
 #[test]

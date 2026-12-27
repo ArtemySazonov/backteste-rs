@@ -159,8 +159,12 @@ fn continuation_advances_source_time_before_accepting_instructions() {
     scenario.advance(&mut rows, OPEN, discard).unwrap();
     assert_eq!(scenario.event_count(), 1);
     let mut regressing = load();
-    regressing.advance(&mut Source(vec![]), OPEN, discard).unwrap();
-    let error = regressing.advance(&mut Source(vec![]), OPEN - 1, discard).unwrap_err();
+    regressing
+        .advance(&mut Source(vec![]), OPEN, discard)
+        .unwrap();
+    let error = regressing
+        .advance(&mut Source(vec![]), OPEN - 1, discard)
+        .unwrap_err();
     assert!(error.contains("decreasing scenario time"));
     assert!(regressing.finish().is_err());
     let mut stale = Source(vec![ask(4, "X")]);
