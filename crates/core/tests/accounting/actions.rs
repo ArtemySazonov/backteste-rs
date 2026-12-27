@@ -183,9 +183,16 @@ fn exercise_cannot_drop_a_fractional_future_or_invent_an_underlying() {
 #[test]
 fn clearing_and_reporting_reject_the_same_off_grid_quote_without_mutation() {
     let mut ledger = funded();
-    let mut contract = terms("F", Product::Future { tick_value: d("10") });
+    let mut contract = terms(
+        "F",
+        Product::Future {
+            tick_value: d("10"),
+        },
+    );
     contract.tick_size = d("0.5");
-    ledger.book(&contract, &fill("short", Side::Sell, "100", 2)).unwrap();
+    ledger
+        .book(&contract, &fill("short", Side::Sell, "100", 2))
+        .unwrap();
     let before = ledger.clone();
     let message = ledger.valuation(&quotes("F", "99.99")).unwrap_err();
     assert!(message.contains("tick grid"));
@@ -200,11 +207,16 @@ fn clearing_and_reporting_reject_the_same_off_grid_quote_without_mutation() {
         &message,
     );
     assert_eq!(equity(&ledger, "F", "99"), d("10040"));
-    ledger.record("clear", LedgerEvent::Clear {
-        instrument: "F".into(),
-        price: d("99"),
-        payment_date: D1,
-    }).unwrap();
+    ledger
+        .record(
+            "clear",
+            LedgerEvent::Clear {
+                instrument: "F".into(),
+                price: d("99"),
+                payment_date: D1,
+            },
+        )
+        .unwrap();
     assert_eq!(ledger.cash("RUB"), d("10040"));
     assert_eq!(equity(&ledger, "F", "99"), d("10040"));
 }
@@ -213,7 +225,9 @@ fn clearing_and_reporting_reject_the_same_off_grid_quote_without_mutation() {
 fn expiring_a_flat_contract_is_terminal_without_cash_or_delivery() {
     let mut ledger = funded();
     let contract = terms("F", Product::Future { tick_value: d("1") });
-    ledger.record("listed", LedgerEvent::Terms(contract)).unwrap();
+    ledger
+        .record("listed", LedgerEvent::Terms(contract))
+        .unwrap();
     let expiry = LedgerEvent::Expire {
         instrument: "F".into(),
         underlying_price: d("10"),

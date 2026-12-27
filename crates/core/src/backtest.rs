@@ -270,19 +270,18 @@ impl BacktestEngine {
             .event_count
             .checked_add(1)
             .ok_or(RunError::Book(BookError::Overflow))?;
-        let completed = self.replay.apply_with(
-            e,
-            &self.config.replay,
-            self.max_live_orders,
-            |price| {
-                if !self.quote_only {
-                    if let Some(portfolio) = &mut self.portfolio {
-                        portfolio.mark(&e.instrument, price).map_err(RunError::Execution)?;
+        let completed =
+            self.replay
+                .apply_with(e, &self.config.replay, self.max_live_orders, |price| {
+                    if !self.quote_only {
+                        if let Some(portfolio) = &mut self.portfolio {
+                            portfolio
+                                .mark(&e.instrument, price)
+                                .map_err(RunError::Execution)?;
+                        }
                     }
-                }
-                Ok(())
-            },
-        )?;
+                    Ok(())
+                })?;
         self.stats.event_count = count;
         Ok(completed)
     }

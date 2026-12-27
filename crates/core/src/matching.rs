@@ -147,7 +147,9 @@ impl Matcher {
         let plan = plan::Plan::build(self, cmd, limits)?;
         if plan.last_sequence == plan.incoming.sequence {
             // A cancellation or a resting limit needs no staging maps.
-            let update = self.book.prepare(&plan.incoming)
+            let update = self
+                .book
+                .prepare(&plan.incoming)
                 .map_err(|error| describe(&plan.incoming, error))?;
             self.failed = true;
             emit(&plan.incoming)?;

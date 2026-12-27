@@ -31,7 +31,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target/coverage/debug
-          key: ${{ runner.os }}-coverage-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-coverage-workspace-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}
       - run: python -m pip install 'maturin>=1.9.4,<2' 'pytest>=8,<10' pyarrow numpy
       - run: bash scripts/coverage.sh
       - uses: actions/upload-artifact@v6

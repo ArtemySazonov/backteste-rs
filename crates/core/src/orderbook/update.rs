@@ -86,7 +86,8 @@ pub(crate) struct PreparedUpdate<'a> {
 impl PreparedUpdate<'_> {
     pub(crate) fn commit(self) {
         let event = self.event;
-        self.book.put_order((event.side, event.order_id), self.order);
+        self.book
+            .put_order((event.side, event.order_id), self.order);
         self.book.put_level((event.side, event.price), self.level);
         if self.book.instrument.is_none() {
             self.book.instrument = Some(event.instrument.clone());

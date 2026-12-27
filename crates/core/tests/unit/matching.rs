@@ -328,7 +328,14 @@ fn bad_prefix_time_or_duplicate_add_never_changes_priority() {
 fn failed_single_row_output_preserves_binding_and_fifo() {
     for cmd in [
         command(Side::Sell, 1, CommandAction::Cancel),
-        command(Side::Sell, 2, CommandAction::Limit { price: price(100), quantity: 3 }),
+        command(
+            Side::Sell,
+            2,
+            CommandAction::Limit {
+                price: price(100),
+                quantity: 3,
+            },
+        ),
     ] {
         let mut matcher = Matcher::default();
         matcher.ingest(&add(1, Side::Sell, 1, 100, 2)).unwrap();
@@ -341,9 +348,35 @@ fn failed_single_row_output_preserves_binding_and_fifo() {
         assert_eq!(matcher.book.order_count(), original.order_count());
         assert_eq!(matcher.book.remaining(Side::Sell, OrderId(1)), Some(2));
         assert_eq!(matcher.book.remaining(Side::Sell, OrderId(2)), None);
-        assert!(matcher.book.levels(Side::Sell).eq(original.levels(Side::Sell)));
+        assert!(matcher
+            .book
+            .levels(Side::Sell)
+            .eq(original.levels(Side::Sell)));
         assert_eq!(matcher.arrival, arrivals);
         assert_eq!(matcher.queues, queues);
         assert!(matcher.failed);
     }
+}
+
+#[test]
+fn duplicate_crossing_order_is_rejected_before_the_first_generated_row() {
+    let mut matcher = Matcher::default();
+    matcher.ingest(&add(1, Side::Buy, 1, 100, 1)).unwrap();
+    matcher.ingest(&add(2, Side::Sell, 2, 101, 2)).unwrap();
+    let action = CommandAction::Limit {
+        price: price(101),
+        quantity: 1,
+    };
+    let clash = command(Side::Buy, 1, action);
+    let error = matcher
+        .submit(&clash, &mut |_| panic!("unexpected output"))
+        .unwrap_err();
+    assert!(error.contains("ConflictingAdd"), "{error}");
+    assert_eq!(matcher.book.sequence(), EventSeq(2));
+    assert_eq!(matcher.book.remaining(Side::Buy, OrderId(1)), Some(1));
+    assert_eq!(matcher.book.remaining(Side::Sell, OrderId(2)), Some(2));
+    let rows = submit(&mut matcher, command(Side::Buy, 3, action));
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1].order_id, OrderId(2));
+    assert_eq!(rows[1].trade_id, Some(TradeId(1)));
 }

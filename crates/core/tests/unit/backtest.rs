@@ -24,7 +24,10 @@ fn counter_exhaustion_happens_before_the_first_market_write() {
 fn an_overflowing_mark_cannot_commit_the_closing_trade_leg() {
     for backend in [
         OrderBookBackend::Tree,
-        OrderBookBackend::Ring { capacity: 4, price_scale: 2 },
+        OrderBookBackend::Ring {
+            capacity: 4,
+            price_scale: 2,
+        },
     ] {
         let mut cfg = config("100");
         cfg.replay.book_backend = backend;
@@ -34,11 +37,13 @@ fn an_overflowing_mark_cannot_commit_the_closing_trade_leg() {
         let sell = event(2, "X", Side::Sell, 2, OrderAction::Add, "10", 2, None);
         engine.apply(&buy).unwrap();
         engine.apply(&sell).unwrap();
-        engine.submit_market_order(MarketOrder {
-            instrument: symbol.clone(),
-            side: Side::Buy,
-            quantity: 2,
-        }).unwrap();
+        engine
+            .submit_market_order(MarketOrder {
+                instrument: symbol.clone(),
+                side: Side::Buy,
+                quantity: 2,
+            })
+            .unwrap();
         let extreme = Decimal::new(i128::MAX, 0).unwrap();
         let mut first = event(3, "X", Side::Buy, 1, OrderAction::Trade, "10", 2, Some(1));
         first.trade_price = Some(extreme);
@@ -48,14 +53,20 @@ fn an_overflowing_mark_cannot_commit_the_closing_trade_leg() {
         let mut last = event(4, "X", Side::Sell, 2, OrderAction::Trade, "10", 2, Some(1));
         last.trade_price = Some(extreme);
         last.timestamp.micros_since_midnight += 1;
-        assert_eq!(engine.apply(&last), Err(RunError::Execution(ExecutionError::Overflow)));
+        assert_eq!(
+            engine.apply(&last),
+            Err(RunError::Execution(ExecutionError::Overflow))
+        );
         assert_eq!(engine.stats(), before);
         assert_eq!(engine.account().unwrap().metrics().unwrap(), account);
         assert_eq!(engine.replay.micros, first.timestamp.micros_since_midnight);
         assert_eq!(engine.replay.completed_trade_count(), 0);
         assert_eq!(engine.replay.live_order_count(), 1);
         assert_eq!(engine.replay.books[&symbol].sequence(), EventSeq(3));
-        assert_eq!(engine.replay.books[&symbol].remaining(Side::Sell, OrderId(2)), Some(2));
+        assert_eq!(
+            engine.replay.books[&symbol].remaining(Side::Sell, OrderId(2)),
+            Some(2)
+        );
         assert!(engine.snapshot(&symbol).is_none());
 
         // The rejected leg is still available at the same sequence. In a
@@ -96,35 +107,55 @@ impl ResultSink for RecordingSink {
         Ok(())
     }
     fn execution(
-        &mut self, _: u64, _: u64, _: &MarketOrder, _: Option<Decimal>,
+        &mut self,
+        _: u64,
+        _: u64,
+        _: &MarketOrder,
+        _: Option<Decimal>,
         _: Result<&ExecutionReport, &ExecutionError>,
     ) -> Result<(), String> {
         self.check("execution")
     }
     fn position(
-        &mut self, _: u64, _: u64, _: &InstrumentId, _: u64, _: Option<Decimal>,
+        &mut self,
+        _: u64,
+        _: u64,
+        _: &InstrumentId,
+        _: u64,
+        _: Option<Decimal>,
     ) -> Result<(), String> {
         self.check("position")
     }
 }
 
 fn asks() -> Source {
-    Source((1..=4).map(|i| event(i, "X", Side::Sell, i, OrderAction::Add, "10", 2, None)).collect())
+    Source(
+        (1..=4)
+            .map(|i| event(i, "X", Side::Sell, i, OrderAction::Add, "10", 2, None))
+            .collect(),
+    )
 }
 
 #[test]
 fn sparse_sampling_does_not_change_equity_cadence() {
-    let features = FeatureConfig { every: 2, ..Default::default() };
+    let features = FeatureConfig {
+        every: 2,
+        ..Default::default()
+    };
     let mut sink = RecordingSink::default();
     let mut engine = BacktestEngine::new(config("100")).unwrap();
-    engine.run_session(&mut asks(), &mut sink, Some(&features)).unwrap();
+    engine
+        .run_session(&mut asks(), &mut sink, Some(&features))
+        .unwrap();
     assert_eq!(sink.features, [2, 4]);
     assert_eq!(sink.equity, [1, 2, 3, 4]);
 
     let cfg = config("0");
     let mut analysis = BacktestEngine::features_only(cfg.instruments, cfg.replay).unwrap();
     let mut sink = RecordingSink::default();
-    analysis.run_session(&mut asks(), &mut sink, Some(&features)).unwrap();
+    analysis
+        .run_session(&mut asks(), &mut sink, Some(&features))
+        .unwrap();
     analysis.write_equity(&mut sink).unwrap();
     assert_eq!(sink.features, [2, 4]);
     assert!(sink.equity.is_empty());
@@ -142,13 +173,19 @@ fn failed_output_aborts_consumption_and_blocks_a_second_session() {
             quantity: 1,
         });
         let mut engine = BacktestEngine::new(cfg).unwrap();
-        let mut sink = RecordingSink { fail: Some(table), ..Default::default() };
+        let mut sink = RecordingSink {
+            fail: Some(table),
+            ..Default::default()
+        };
         let mut source = asks();
         let result = engine.run_session(&mut source, &mut sink, Some(&FeatureConfig::default()));
         assert_eq!(result, Err(RunError::Output(format!("{table} failed"))));
         let remaining = if table == "position" { 0 } else { 3 };
         assert_eq!(source.0.len(), remaining);
-        assert_eq!(engine.run_session(&mut source, &mut sink, None), Err(RunError::Poisoned));
+        assert_eq!(
+            engine.run_session(&mut source, &mut sink, None),
+            Err(RunError::Poisoned)
+        );
         assert_eq!(source.0.len(), remaining);
     }
 }
