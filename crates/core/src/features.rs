@@ -106,10 +106,8 @@ pub fn depth_ratio((bids, asks): (i128, i128)) -> Result<Option<Decimal>, String
         return Ok(None);
     }
     let total = bids.checked_add(asks).ok_or("depth overflow")?;
-    Decimal::new(bids - asks, 0)
-        .and_then(|difference| difference.checked_div(Decimal::new(total, 0)?, 12))
-        .map(Some)
-        .map_err(|error| format!("imbalance: {error}"))
+    let difference = Decimal::new(bids - asks, 0)?;
+    Ok(Some(difference.checked_div(Decimal::new(total, 0)?, 12)?))
 }
 
 /// (bid volume - ask volume) / total volume across the top N price levels,

@@ -33,7 +33,7 @@ def export(run, report, sources):
     tools = tool_directory()
     merged = run / "tests.profdata"
     subprocess.run(
-        [tools / "llvm-profdata", "merge", "-sparse", *run.glob("*.profraw"), "-o", merged],
+        [tools / "llvm-profdata", "merge", "-sparse", *run.glob("test-*.profraw"), "-o", merged],
         check=True,
     )
     extension, *tests = objects(run / "binaries.jsonl")
@@ -46,12 +46,28 @@ def export(run, report, sources):
     lcov = report / "workspace.lcov"
     with lcov.open("w") as stream:
         subprocess.run([llvm, "export", "-format=lcov", *args], stdout=stream, check=True)
-    summary = subprocess.check_output(
-        [llvm, "export", "-summary-only", *args], text=True
-    )
-    (report / "summary.json").write_text(summary)
-    totals = json.loads(summary)["data"][0]["totals"]
-    return lcov, totals
+    raw = subprocess.check_output([llvm, "export", *args])
+    data = json.loads(raw)["data"][0]
+    missed_functions(data["functions"], sources)
+    summary = {
+        "totals": data["totals"],
+        "files": {entry["filename"]: entry["summary"] for entry in data["files"]},
+    }
+    (report / "summary.json").write_text(json.dumps(summary, indent=2))
+    return lcov, data["totals"]
+
+
+def missed_functions(functions, sources):
+    # A generic definition can have multiple LLVM instantiations with one span.
+    calls = defaultdict(int)
+    for function in functions:
+        start, column, end, _, _, file_id, *_ = function["regions"][0]
+        path = Path(function["filenames"][file_id]).resolve()
+        if path in sources:
+            calls[path, start, column, end] += function["count"]
+    for (path, start, column, end), hits in sorted(calls.items()):
+        if not hits:
+            print("UNCALLED", path.relative_to(Path.cwd()), start, column, end)
 
 
 def lines_by_file(lcov):

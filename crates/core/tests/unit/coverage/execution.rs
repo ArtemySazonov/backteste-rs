@@ -155,3 +155,21 @@ fn price_fee_aggregate_and_quantity_overflow_preserve_the_account_and_book() {
         .unwrap();
     assert_atomic_error(&mut position, order(Side::Buy, 1), ExecutionError::Overflow);
 }
+
+#[test]
+fn execution_failures_have_distinct_operator_diagnostics() {
+    use crate::ExecutionError::*;
+    for (error, message) in [
+        (UnknownInstrument, "unknown instrument"),
+        (InvalidPrice, "invalid price"),
+        (Unavailable, "execution unavailable"),
+        (InvalidQuantity, "invalid order quantity"),
+        (InsufficientCash, "insufficient cash"),
+        (InsufficientPosition, "insufficient inventory"),
+        (Overflow, "execution arithmetic overflow"),
+        (ReportLimit, "execution report limit reached"),
+        (PositionLimit, "position limit exceeded"),
+    ] {
+        assert_eq!(error.to_string(), message);
+    }
+}

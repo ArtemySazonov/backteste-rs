@@ -204,3 +204,57 @@ fn rejection_policy_is_fixed_before_the_first_observation() {
     assert!(engine.set_fail_on_rejection(true).is_err());
     assert!(!engine.fail_on_rejection());
 }
+
+#[test]
+fn state_loading_filters_without_running_strategies_and_refuses_reuse() {
+    use crate::tests::{config, event, Source};
+    let mut engine = BacktestEngine::new(config("10")).unwrap();
+    assert!(engine.set_max_live_orders(0).is_err());
+    engine.set_max_live_orders(1).unwrap();
+    let mut rows = Source(vec![
+        event(1, "OTHER", Side::Buy, 1, OrderAction::Add, "9", 1, None),
+        event(2, "X", Side::Sell, 1, OrderAction::Add, "10", 2, None),
+    ]);
+    assert_eq!(engine.load_state(&mut rows), Ok(1));
+    assert_eq!(engine.stats().skipped, 1);
+    assert_eq!(engine.max_live_orders(), 1);
+    assert!(engine.set_max_live_orders(2).is_err());
+    assert!(matches!(engine.load_state(&mut rows), Err(RunError::Config(_))));
+    assert_eq!(engine.snapshot(&InstrumentId("X".into())).unwrap().asks[0].visible, 2);
+}
+
+#[test]
+fn a_bad_state_load_never_exposes_the_valid_prefix() {
+    use crate::tests::{config, event, Source};
+    let mut engine = BacktestEngine::new(config("10")).unwrap();
+    let mut rows = Source(vec![
+        event(1, "X", Side::Buy, 1, OrderAction::Add, "9", 1, None),
+        event(2, "X", Side::Buy, 1, OrderAction::Cancel, "9", 2, None),
+    ]);
+    let error = engine.load_state(&mut rows).unwrap_err();
+    assert!(matches!(error, RunError::Source(e) if e.contains("Overfill") && e.contains("remaining 1")));
+    assert_eq!(engine.load_state(&mut rows), Err(RunError::Poisoned));
+    assert!(engine.snapshot(&InstrumentId("X".into())).is_none());
+}
+
+#[test]
+fn a_fatal_execution_error_is_not_a_risk_rejection() {
+    use crate::tests::{config, event, Source};
+    use crate::{AfterEvents, ExecutionError, MarketOrder, Request};
+    let mut engine = BacktestEngine::new(config("100")).unwrap();
+    engine.add_strategy(AfterEvents {
+        count: 1,
+        request: Some(Request {
+            order: MarketOrder {
+                instrument: InstrumentId("ABSENT".into()),
+                side: Side::Buy,
+                quantity: 1,
+            },
+            limit: None,
+        }),
+    });
+    let row = event(1, "X", Side::Sell, 1, OrderAction::Add, "2", 1, None);
+    assert_eq!(engine.run(Source(vec![row])), Err(RunError::Execution(ExecutionError::UnknownInstrument)));
+    assert_eq!(engine.stats().rejected, 0);
+    assert!(engine.rejections().is_empty());
+}

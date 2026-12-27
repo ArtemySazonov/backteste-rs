@@ -3,7 +3,16 @@ use super::*;
 const OPEN: u64 = 36_000_000_000;
 
 fn ask(seq: u64, instrument: &str) -> OrderEvent {
-    event(seq, instrument, Side::Sell, seq, OrderAction::Add, "10", 2, None)
+    event(
+        seq,
+        instrument,
+        Side::Sell,
+        seq,
+        OrderAction::Add,
+        "10",
+        2,
+        None,
+    )
 }
 
 fn buy(instrument: &str, quantity: u64) -> Command {
@@ -33,7 +42,9 @@ fn scenario(rows: Vec<OrderEvent>, limit: usize) -> HistoryBranch {
 #[test]
 fn branch_reserves_all_trade_ids_before_first_output() {
     let mut branch = scenario(vec![ask(1, "X"), ask(2, "X")], 1);
-    let error = branch.submit(&buy("X", 3), |_| panic!("limit exceeded")).unwrap_err();
+    let error = branch
+        .submit(&buy("X", 3), |_| panic!("limit exceeded"))
+        .unwrap_err();
     assert!(error.contains("SeenTradeLimit"));
     assert_eq!(branch.event_count(), 2);
     assert!(branch.finish().is_err());
@@ -73,10 +84,12 @@ fn symbols_share_sequence_and_trade_budget_but_keep_independent_books() {
     .unwrap();
     let mut published = vec![];
     for instrument in ["X", "Y"] {
-        branch.submit(&buy(instrument, 1), |row| {
-            published.push(row.sequence.0);
-            Ok(())
-        }).unwrap();
+        branch
+            .submit(&buy(instrument, 1), |row| {
+                published.push(row.sequence.0);
+                Ok(())
+            })
+            .unwrap();
     }
     assert_eq!(published, (3..=8).collect::<Vec<_>>());
     for (name, last) in [("X", 5), ("Y", 8)] {
@@ -84,7 +97,9 @@ fn symbols_share_sequence_and_trade_budget_but_keep_independent_books() {
         assert_eq!(book.sequence(), EventSeq(last));
         assert_eq!(book.best_ask().unwrap().visible, 1);
     }
-    assert!(branch.submit(&buy("Y", 1), |_| panic!("budget exhausted")).is_err());
+    assert!(branch
+        .submit(&buy("Y", 1), |_| panic!("budget exhausted"))
+        .is_err());
     assert_eq!(branch.event_count(), 8);
 }
 
@@ -114,7 +129,9 @@ fn prefix_checks_invalid_rows_and_skips_unselected_symbols() {
     assert!(branch.book(&InstrumentId("Y".into())).is_err());
     assert!(branch.submit(&buy("Y", 1), |_| Ok(())).is_err());
     let mut branch = scenario(vec![], 1);
-    assert!(branch.advance(&mut Source(vec![]), OPEN, |_| Ok(())).is_err());
+    assert!(branch
+        .advance(&mut Source(vec![]), OPEN, |_| Ok(()))
+        .is_err());
 }
 
 #[test]
@@ -138,6 +155,8 @@ fn continuation_advances_source_time_before_accepting_instructions() {
     scenario.advance(&mut rows, OPEN, |_| Ok(())).unwrap();
     assert_eq!(scenario.event_count(), 1);
     let mut stale = Source(vec![ask(4, "X")]);
-    let error = scenario.advance(&mut stale, OPEN + 1, |_| Ok(())).unwrap_err();
+    let error = scenario
+        .advance(&mut stale, OPEN + 1, |_| Ok(()))
+        .unwrap_err();
     assert!(error.contains("outside replay window"));
 }

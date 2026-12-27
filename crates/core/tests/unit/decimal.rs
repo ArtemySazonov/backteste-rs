@@ -49,3 +49,11 @@ proptest! {
         prop_assert_eq!(left.cmp(&right), scaled_a.cmp(&scaled_b));
     }
 }
+
+#[test]
+fn a_wide_product_still_has_to_fit_the_supported_scale() {
+    let tiny = Decimal::new(i128::MAX, 38).unwrap();
+    let error = tiny.checked_mul(tiny).unwrap_err();
+    assert_eq!(error, DecimalError::Overflow);
+    assert_eq!(String::from(error), "Overflow");
+}

@@ -110,14 +110,8 @@ impl InstrumentTerms {
     }
 
     fn ticks(&self, price: Decimal) -> Result<Decimal, String> {
-        let ticks = price
-            .checked_div(self.tick_size, 0)
-            .map_err(|e| e.to_string())?;
-        if ticks
-            .checked_mul(self.tick_size)
-            .map_err(|e| e.to_string())?
-            != price
-        {
+        let ticks = price.checked_div(self.tick_size, 0)?;
+        if ticks.checked_mul(self.tick_size)? != price {
             return Err(format!("{price} is off the {} tick grid", self.tick_size));
         }
         Ok(ticks)

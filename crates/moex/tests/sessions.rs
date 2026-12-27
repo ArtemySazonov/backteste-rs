@@ -247,3 +247,6 @@ fn check_actual_bytes_instead_of_trusting_declared_size() {
         assert!(session.replay(drain).unwrap_err().contains("byte count"));
     }
 }
+
+#[path = "sessions/integrity.rs"]
+mod integrity;

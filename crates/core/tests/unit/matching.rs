@@ -273,7 +273,10 @@ fn sink_failure_at_each_row_preserves_both_queues_and_market_state() {
             assert_eq!(error, "output lost");
             assert_eq!(calls, fail_at);
             assert_eq!(matcher.book.sequence(), original.sequence());
-            assert!(matcher.book.levels(Side::Sell).eq(original.levels(Side::Sell)));
+            assert!(matcher
+                .book
+                .levels(Side::Sell)
+                .eq(original.levels(Side::Sell)));
             assert_eq!(matcher.book.order_count(), 2);
             assert_eq!(matcher.book.remaining(Side::Sell, OrderId(7)), Some(2));
             assert_eq!(matcher.book.remaining(Side::Sell, OrderId(8)), Some(1));

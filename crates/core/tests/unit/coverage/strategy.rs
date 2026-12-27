@@ -53,3 +53,42 @@ fn once_after_events_fires_once_and_factory_rejects_invalid_specs() {
     })
     .is_err());
 }
+
+#[test]
+fn invalid_strategy_parameters_report_actionable_errors() {
+    use crate::{ImbalanceStrategy, Twap, TwapSchedule};
+    let symbol = InstrumentId("TEST".into());
+    let zero = Decimal::default();
+    let one = Decimal::new(1, 0).unwrap();
+    for (depth, threshold, qty) in [(0, one, 1), (1, zero, 1), (1, one, 0)] {
+        let error = ImbalanceStrategy::new(symbol.clone(), depth, threshold, qty).err().unwrap();
+        assert!(error.to_string().contains("depth and quantity"));
+    }
+    let schedule = TwapSchedule::new(0, 1000, 2, 4, 1).unwrap();
+    for (instrument, limit) in [(symbol, Some(zero)), (InstrumentId(" ".into()), None)] {
+        let error = Twap::new(instrument, Side::Sell, schedule, limit, false).err().unwrap();
+        assert!(error.to_string().contains("instrument or price limit"));
+    }
+}
+
+#[test]
+fn neutral_imbalance_rearms_the_next_entry() {
+    use crate::{ImbalanceStrategy, NativeStrategy, Observation};
+    let id = InstrumentId("X".into());
+    let mut strategy = ImbalanceStrategy::new(id.clone(), 1, "0.5".parse().unwrap(), 1).unwrap();
+    for (bids, asks, expected) in [(3, 1, true), (4, 1, false), (1, 1, false), (3, 1, true)] {
+        let book = crate::tests::book_of("X", &[("9", bids)], &[("10", asks)]);
+        let view = Observation {
+            session: 1,
+            updated: &id,
+            quote_only: false,
+            books: &HashMap::from([(id.clone(), book)]),
+            positions: &HashMap::new(),
+            cash: "100".parse().unwrap(),
+            event_count: 1,
+            micros: 1,
+        };
+        let request = strategy.decide(&view).unwrap();
+        assert_eq!(request.map(|r| r.order.side), expected.then_some(Side::Buy));
+    }
+}

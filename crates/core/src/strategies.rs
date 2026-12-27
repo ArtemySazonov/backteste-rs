@@ -160,11 +160,7 @@ impl NativeStrategy for ImbalanceStrategy {
         };
         let side = if value >= self.threshold {
             Some(Side::Buy)
-        } else if value
-            <= Decimal::default()
-                .checked_sub(self.threshold)
-                .map_err(|e| e.to_string())?
-        {
+        } else if value <= Decimal::default().checked_sub(self.threshold)? {
             Some(Side::Sell)
         } else {
             None

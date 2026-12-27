@@ -175,3 +175,28 @@ fn configuration_rejects_bad_schema_and_cadence() {
     .validate()
     .is_err());
 }
+
+#[test]
+fn invalid_depth_and_unrepresentable_spreads_return_errors() {
+    let mut book = Book::new();
+    assert_eq!(imbalance(&book, 0).unwrap_err(), "depth must be positive");
+    book.apply(&add(1, Side::Buy, "0.01", 1)).unwrap();
+    book.apply(&add(2, Side::Sell, &i128::MAX.to_string(), 1)).unwrap();
+    let mut state = FeatureState::default();
+    let cfg = FeatureConfig::default();
+    let error = state.sample(&cfg, &book, 1).unwrap_err();
+    assert_eq!(error, "spread: Overflow");
+    assert_eq!(state.last_sample, None);
+}
+
+#[test]
+fn unexpected_cached_feature_never_returns_a_truncated_row() {
+    let cfg = FeatureConfig::default();
+    let mut state = FeatureState {
+        schema: Some((cfg.clone(), vec!["best_bid", "removed"])),
+        ..FeatureState::default()
+    };
+    let error = state.sample(&cfg, &Book::new(), 0).unwrap_err();
+    assert_eq!(error, "unknown feature column 'removed'");
+    assert!(state.last_sample.is_none());
+}

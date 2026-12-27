@@ -64,7 +64,9 @@ impl Matcher {
         if micros < self.micros || micros >= 86_400_000_000 {
             return Err("invalid or decreasing matching timestamp".into());
         }
-        self.book.apply(event).map_err(|error| describe(event, error))?;
+        self.book
+            .apply(event)
+            .map_err(|error| describe(event, error))?;
         self.micros = micros;
         if let Some(trade) = event.trade_id {
             self.last_trade = self.last_trade.max(trade.0);
@@ -99,7 +101,10 @@ impl Matcher {
         if self.book.remaining(side, id).is_some() {
             return;
         }
-        let arrival = self.arrival.remove(&(side, id)).expect("indexed limit order");
+        let arrival = self
+            .arrival
+            .remove(&(side, id))
+            .expect("indexed limit order");
         let queue = self.queues.get_mut(&(side, price)).expect("indexed price");
         queue.remove(&arrival);
         if queue.is_empty() {

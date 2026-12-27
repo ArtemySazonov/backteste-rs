@@ -106,20 +106,31 @@ fn read_array<const N: usize>(r: &mut impl Read) -> io::Result<[u8; N]> {
     Ok(bytes)
 }
 
+fn message(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+fn validate_size(bytes: u64, name: &str) -> Result<(), String> {
+    if bytes > MAX_FILE_BYTES {
+        return Err(format!("{name}: order log exceeds size limit"));
+    }
+    Ok(())
+}
+
 fn open_zip(mut file: File) -> Result<ZipArchive<File>, String> {
-    let count = directory_count(&mut file).map_err(|e| e.to_string())?;
-    let mut zip = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let count = directory_count(&mut file).map_err(message)?;
+    let mut zip = ZipArchive::new(file).map_err(message)?;
     if zip.has_duplicate_names() || count != zip.len() {
         return Err("duplicate ZIP member name or inconsistent entry count".into());
     }
     zip.validate_header_consistency()
-        .map_err(|e| e.to_string())?;
+        .map_err(message)?;
     Ok(zip)
 }
 
 fn scan(path: &Path, sessions: &mut Vec<Session>) -> Result<(), String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    let meta = file.metadata().map_err(|e| e.to_string())?;
+    let file = File::open(path).map_err(message)?;
+    let meta = file.metadata().map_err(message)?;
     if !meta.is_file() {
         return Err("expected a regular file".into());
     }
@@ -127,9 +138,7 @@ fn scan(path: &Path, sessions: &mut Vec<Session>) -> Result<(), String> {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
     {
-        if meta.len() > MAX_FILE_BYTES {
-            return Err("order log exceeds size limit".into());
-        }
+        validate_size(meta.len(), "plain input")?;
         sessions.push(Session {
             date: date_from_name(path)?,
             path: path.to_owned(),
@@ -142,47 +151,49 @@ fn scan(path: &Path, sessions: &mut Vec<Session>) -> Result<(), String> {
     let zip = open_zip(file)?;
     let before = sessions.len();
     for i in 0..zip.len() {
-        let entry = zip
-            .by_index_data(i)
-            .map_err(|e| format!("entry {i}: {e}"))?;
-        let name = entry.name().map_err(|e| format!("entry {i}: {e}"))?;
-        if name.contains(['\\', ':'])
-            || name.chars().any(char::is_control)
-            || name
-                .trim_end_matches('/')
-                .split('/')
-                .any(|p| matches!(p, "" | "." | ".."))
-            || entry.enclosed_name().is_none()
-            || entry.is_symlink()
-        {
-            return Err(format!("unsafe ZIP member {name:?}"));
+        if let Some(session) = member(&zip, path, i).map_err(|e| format!("entry {i}: {e}"))? {
+            sessions.push(session);
         }
-        if entry.is_dir() {
-            continue;
-        }
-        if entry.encrypted()
-            || !matches!(
-                entry.compression(),
-                CompressionMethod::Stored | CompressionMethod::Deflated
-            )
-        {
-            return Err(format!("{name}: encrypted or unsupported ZIP member"));
-        }
-        if entry.size() > MAX_FILE_BYTES {
-            return Err(format!("{name}: order log exceeds size limit"));
-        }
-        sessions.push(Session {
-            date: date_from_name(Path::new(name.as_ref()))?,
-            path: path.to_owned(),
-            member: Some(name.into_owned()),
-            size: entry.size(),
-            crc32: Some(entry.crc32()),
-        });
     }
     if sessions.len() == before {
         return Err("ZIP contains no order logs".into());
     }
     Ok(())
+}
+
+fn member(zip: &ZipArchive<File>, path: &Path, i: usize) -> Result<Option<Session>, String> {
+    let entry = zip.by_index_data(i).map_err(message)?;
+    let name = entry.name().map_err(message)?;
+    if name.contains(['\\', ':'])
+        || name.chars().any(char::is_control)
+        || name
+            .trim_end_matches('/')
+            .split('/')
+            .any(|p| matches!(p, "" | "." | ".."))
+        || entry.enclosed_name().is_none()
+        || entry.is_symlink()
+    {
+        return Err(format!("unsafe ZIP member {name:?}"));
+    }
+    if entry.is_dir() {
+        return Ok(None);
+    }
+    if entry.encrypted()
+        || !matches!(
+            entry.compression(),
+            CompressionMethod::Stored | CompressionMethod::Deflated
+        )
+    {
+        return Err(format!("{name}: encrypted or unsupported ZIP member"));
+    }
+    validate_size(entry.size(), name.as_ref())?;
+    Ok(Some(Session {
+        date: date_from_name(Path::new(name.as_ref()))?,
+        path: path.to_owned(),
+        member: Some(name.into_owned()),
+        size: entry.size(),
+        crc32: Some(entry.crc32()),
+    }))
 }
 
 /// Sort by calendar date, rejecting ambiguities before replay begins.
@@ -244,10 +255,10 @@ impl Session {
         f: impl FnOnce(&mut dyn EventSource) -> Result<T, String>,
     ) -> Result<T, String> {
         let replay = || {
-            let file = File::open(&self.path).map_err(|e| e.to_string())?;
+            let file = File::open(&self.path).map_err(message)?;
             if let Some(name) = &self.member {
                 let mut zip = open_zip(file)?;
-                let member = zip.by_name(name).map_err(|e| e.to_string())?;
+                let member = zip.by_name(name).map_err(message)?;
                 if member.size() != self.size || Some(member.crc32()) != self.crc32 {
                     return Err("ZIP member changed after discovery".into());
                 }
@@ -281,7 +292,7 @@ fn replay_reader<T>(
     let line = source.line;
     drop(source);
     if cutoff.is_some() {
-        io::copy(&mut bounded, &mut io::sink()).map_err(|err| err.to_string())?;
+        io::copy(&mut bounded, &mut io::sink()).map_err(message)?;
     }
     if bounded.limit() != 1 {
         return Err(format!(
@@ -290,3 +301,7 @@ fn replay_reader<T>(
     }
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/sessions.rs"]
+mod tests;

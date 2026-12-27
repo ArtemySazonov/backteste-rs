@@ -19,7 +19,11 @@ pub(super) struct Plan {
 
 impl Plan {
     pub fn build(matcher: &Matcher, cmd: &Command, limits: Limits) -> Result<Self, String> {
-        let start = limits.sequence.0.checked_add(1).ok_or("matching sequence overflow")?;
+        let start = limits
+            .sequence
+            .0
+            .checked_add(1)
+            .ok_or("matching sequence overflow")?;
         let incoming = matcher.incoming(cmd, EventSeq(start))?;
         let maker_side = match cmd.side {
             Side::Buy => Side::Sell,
@@ -55,10 +59,17 @@ impl Plan {
                 if self.fills.len() >= remaining_trades {
                     return Err("SeenTradeLimit".into());
                 }
-                let available = matcher.book.remaining(side, id).ok_or("missing maker quantity")?;
+                let available = matcher
+                    .book
+                    .remaining(side, id)
+                    .ok_or("missing maker quantity")?;
                 let volume = available.min(left);
                 self.last_trade = self.last_trade.checked_add(1).ok_or("trade ID overflow")?;
-                self.last_sequence.0 = self.last_sequence.0.checked_add(2).ok_or("matching sequence overflow")?;
+                self.last_sequence.0 = self
+                    .last_sequence
+                    .0
+                    .checked_add(2)
+                    .ok_or("matching sequence overflow")?;
                 self.fills.push(Fill { id, price, volume });
                 left -= volume;
                 if left == 0 {
@@ -67,14 +78,21 @@ impl Plan {
             }
         }
         if self.incoming.price == Decimal::default() {
-            self.last_sequence.0 = self.last_sequence.0.checked_add(1).ok_or("matching sequence overflow")?;
+            self.last_sequence.0 = self
+                .last_sequence
+                .0
+                .checked_add(1)
+                .ok_or("matching sequence overflow")?;
             self.cancel = left;
         }
         Ok(())
     }
 
     /// The same checked sequence drives book preparation and output.
-    pub fn visit(&self, mut visit: impl FnMut(&OrderEvent) -> Result<(), String>) -> Result<(), String> {
+    pub fn visit(
+        &self,
+        mut visit: impl FnMut(&OrderEvent) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut row = self.incoming.clone();
         visit(&row)?;
         let mut trade = self.last_trade - self.fills.len() as u64;

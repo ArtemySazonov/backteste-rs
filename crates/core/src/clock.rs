@@ -1,7 +1,7 @@
 //! Host wall time and process-local elapsed time are separate from exchange
 //! timestamps. Compare freshness only within one monotonic clock lifetime.
 use serde::{Deserialize, Serialize};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ClockReading {
@@ -36,12 +36,16 @@ impl Default for LiveClock {
 
 impl Clock for LiveClock {
     fn now(&self) -> Result<ClockReading, String> {
-        let wall = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?;
-        Ok(ClockReading {
-            unix_micros: u64::try_from(wall.as_micros()).map_err(|_| "wall clock overflow")?,
-            monotonic_micros: u64::try_from(self.start.elapsed().as_micros())
+        ClockReading::from_times(SystemTime::now(), self.start.elapsed())
+    }
+}
+
+impl ClockReading {
+    fn from_times(wall: SystemTime, elapsed: Duration) -> Result<Self, String> {
+        let unix = wall.duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?;
+        Ok(Self {
+            unix_micros: u64::try_from(unix.as_micros()).map_err(|_| "wall clock overflow")?,
+            monotonic_micros: u64::try_from(elapsed.as_micros())
                 .map_err(|_| "monotonic clock overflow")?,
         })
     }
@@ -84,3 +88,7 @@ impl Clock for SimClock {
         Ok(self.current)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/clock.rs"]
+mod tests;
