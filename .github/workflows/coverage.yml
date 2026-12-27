@@ -1,0 +1,42 @@
+name: Workspace coverage
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        with:
+          components: llvm-tools-preview
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target/coverage/debug
+          key: ${{ runner.os }}-coverage-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}
+      - run: python -m pip install 'maturin>=1.9.4,<2' 'pytest>=8,<10' pyarrow numpy
+      - run: bash scripts/coverage.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: workspace-coverage
+          path: target/coverage/report/workspace.lcov
+          if-no-files-found: warn

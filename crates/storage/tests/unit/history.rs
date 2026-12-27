@@ -142,8 +142,7 @@ fn invalid_rows_fail_at_the_source_row_without_skipping() {
             "generated",
         )
         .unwrap();
-    let mut writer =
-        ArrowWriter::try_new(File::create(&path).unwrap(), schema(), None).unwrap();
+    let mut writer = ArrowWriter::try_new(File::create(&path).unwrap(), schema(), None).unwrap();
     writer.write(&columns.batch(&session).unwrap()).unwrap();
     writer.close().unwrap();
     let mut reader = HistoryReader::open(&path).unwrap();

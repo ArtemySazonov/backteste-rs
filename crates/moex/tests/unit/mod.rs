@@ -3,8 +3,7 @@ use std::io::Cursor;
 const HEADER_LINE: &str =
     "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n";
 fn source(body: &str) -> MoexEventSource<Cursor<Vec<u8>>> {
-    MoexEventSource::from_reader(Cursor::new(format!("{HEADER_LINE}{body}").into_bytes()))
-        .unwrap()
+    MoexEventSource::from_reader(Cursor::new(format!("{HEADER_LINE}{body}").into_bytes())).unwrap()
 }
 
 #[test]
