@@ -274,3 +274,7 @@ impl HistoryPy {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/history.rs"]
+mod tests;

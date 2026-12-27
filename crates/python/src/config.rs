@@ -184,7 +184,7 @@ impl BacktestConfigPy {
             .strategies
             .iter()
             .map(|strategy| strategy.install(&mut engine))
-            .collect::<PyResult<_>>()?;
+            .collect();
         Ok((engine, specs))
     }
 }

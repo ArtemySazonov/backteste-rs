@@ -1,5 +1,6 @@
 use super::*;
 use backteste_rs_storage::pipeline::Summary;
+use pyo3::types::PyList;
 
 #[pyclass(name = "Level", get_all, frozen, skip_from_py_object)]
 #[derive(Clone)]
@@ -57,11 +58,17 @@ pub struct ExecutionReportPy {
 }
 impl From<ExecutionReport> for ExecutionReportPy {
     fn from(report: ExecutionReport) -> Self {
+        (&report).into()
+    }
+}
+
+impl From<&ExecutionReport> for ExecutionReportPy {
+    fn from(report: &ExecutionReport) -> Self {
         Self {
             executed_volume: report.executed_volume(),
             fills: report
                 .fills
-                .into_iter()
+                .iter()
                 .map(|fill| FillPy {
                     price: fill.price.to_string(),
                     quantity: fill.quantity,
@@ -77,9 +84,24 @@ impl From<ExecutionReport> for ExecutionReportPy {
     }
 }
 
+/// Keep native results until Python asks for a list. A borrowed conversion
+/// avoids cloning the Rust fill vectors or allocating a second report list.
+struct Executions(Vec<ExecutionReport>);
+
+impl<'py> IntoPyObject<'py> for &Executions {
+    type Target = PyList;
+    type Output = Bound<'py, PyList>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        PyList::new(py, self.0.iter().map(ExecutionReportPy::from))
+    }
+}
+
 #[pyclass(name = "RunReport", frozen)]
 pub struct RunReportPy {
-    reports: Vec<ExecutionReport>,
+    #[pyo3(get)]
+    executions: Executions,
     #[pyo3(get)]
     pub rejections: Vec<(u64, String, String)>,
     #[pyo3(get)]
@@ -107,19 +129,12 @@ pub struct RunReportPy {
     #[pyo3(get)]
     turnover: String,
 }
-#[pymethods]
-impl RunReportPy {
-    #[getter]
-    fn executions(&self) -> Vec<ExecutionReportPy> {
-        self.reports.iter().cloned().map(Into::into).collect()
-    }
-}
 impl From<Summary> for RunReportPy {
     fn from(summary: Summary) -> Self {
         let stats = summary.stats;
         let m = summary.metrics.unwrap_or_default();
         Self {
-            reports: vec![],
+            executions: Executions(vec![]),
             rejections: vec![],
             event_count: stats.event_count,
             skipped_count: stats.skipped,
@@ -142,7 +157,7 @@ impl RunReportPy {
             stats: engine.stats(),
             metrics: engine.account().map(Metrics::from),
         });
-        report.reports = result.executions;
+        report.executions = Executions(result.executions);
         report.rejections = engine
             .rejections()
             .iter()

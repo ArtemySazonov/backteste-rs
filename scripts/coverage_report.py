@@ -43,19 +43,6 @@ def export(run, report, sources):
     args.extend(["-sources", *sorted(sources)])
     llvm = tools / "llvm-cov"
     subprocess.run([llvm, "report", *args], check=True)
-    diagnostics = subprocess.run(
-        [llvm, "report", "-dump", *args], capture_output=True, text=True, errors="replace"
-    )
-    for line in diagnostics.stderr.splitlines():
-        if "mismatch" in line.lower() or "error" in line.lower():
-            print("COVERAGE_DIAGNOSTIC", line[:350])
-    functions = subprocess.check_output(
-        [llvm, "report", "--show-functions", *args], text=True
-    )
-    for entry in functions.splitlines():
-        columns = entry.split()
-        if len(columns) >= 7 and "%" in columns[-1] and any(x != "100.00%" for x in columns[1:] if x.endswith("%")):
-            print("REPORT_FN", columns[0][-104:], " ".join(columns[-9:]))
     lcov = report / "workspace.lcov"
     with lcov.open("w") as stream:
         subprocess.run([llvm, "export", "-format=lcov", *args], stdout=stream, check=True)
@@ -65,6 +52,7 @@ def export(run, report, sources):
     for entry in data["files"]:
         if entry["summary"]["lines"]["covered"] != entry["summary"]["lines"]["count"]:
             print("SOURCE", entry["filename"], entry["summary"]["lines"])
+    diagnose(data["functions"], sources)
     summary = {
         "totals": data["totals"],
         "files": {entry["filename"]: entry["summary"] for entry in data["files"]},
@@ -72,6 +60,25 @@ def export(run, report, sources):
     (report / "summary.json").write_text(json.dumps(summary, indent=2))
     return lcov, data["totals"]
 
+
+def diagnose(functions, sources):
+    groups = defaultdict(list)
+    for f in functions:
+        filename = Path(f["filenames"][0])
+        if filename not in sources:
+            continue
+        start = tuple(f["regions"][0][:2])
+        lines = defaultdict(int)
+        for begin, col, end, stop, hits, idx, expansion, kind in f["regions"]:
+            if kind == 0:
+                for n in range(begin, end + 1):
+                    lines[n] = max(lines[n], hits)
+        gaps = [n for n, val in sorted(lines.items()) if not val]
+        groups[filename, start].append((len(gaps), gaps, f["name"]))
+    for (filename, start), summaries in sorted(groups.items()):
+        best, gaps, name = min(summaries)
+        if best:
+            print("INSTANCE", filename.relative_to(Path.cwd()), *start, name[-44:], *gaps)
 
 def missed_functions(functions, sources):
     # A generic definition can have multiple LLVM instantiations with one span.

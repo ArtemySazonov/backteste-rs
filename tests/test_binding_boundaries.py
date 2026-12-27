@@ -54,6 +54,8 @@ def test_engine_rejects_bad_risk_and_sampling_settings(options):
     "strategy",
     [
         lambda: bt.Strategy("unknown", 1, "X", "buy", 1),
+        lambda: bt.Strategy("once_after_events", 1, " ", "buy", 1),
+        lambda: bt.Strategy.imbalance(" ", 1, "0.5", 1),
         lambda: bt.Strategy("once_after_events", 0, "X", "buy", 1),
         lambda: bt.Strategy("once_after_events", 1, "X", "buy", 0),
         lambda: bt.Strategy.imbalance("X", 0, "0.5", 1),
@@ -179,3 +181,13 @@ def test_feature_and_replay_selection_must_agree(log, tmp_path):
     with pytest.raises(RuntimeError, match="no events"):
         bt.calculate_features([log], bt.FeatureConfig([("Y", 2, 0)]), output)
     assert not output.exists()
+
+def test_strategy_templates_and_lazy_executions_are_independent_across_engines(log):
+    plan = bt.Strategy("once_after_events", 1, "X", "buy", 2)
+    config = bt.BacktestConfig(INSTRUMENTS, "100", observation="each_record", strategies=[plan])
+    for _ in range(2):
+        report = bt.BacktestEngine(config).run(log)
+        first = report.executions
+        assert [(fill.price, fill.quantity) for fill in first[0].fills] == [("10", 2)]
+        first.clear()
+        assert report.executions[0].executed_volume == 2

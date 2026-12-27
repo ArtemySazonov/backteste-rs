@@ -1,17 +1,18 @@
-//! Python configures an immutable native plan once. No Python dispatch is
-//! involved in market updates, execution callbacks or session transitions.
+//! A Python strategy is an immutable configuration and a validated native
+//! template. Each engine gets its own execution state, including TWAP cursors.
 
 use super::*;
 use serde_json::{json, Value};
 
 #[derive(Clone)]
 enum Plan {
-    Once(u64),
-    Imbalance {
-        depth: usize,
-        threshold: String,
+    Once {
+        direction: Side,
+        limit: Option<Decimal>,
     },
+    Imbalance(ImbalanceStrategy),
     Twap {
+        strategy: Twap,
         schedule: TwapSchedule,
         repeat_daily: bool,
     },
@@ -28,6 +29,14 @@ pub struct Strategy {
     quantity: u64,
     #[pyo3(get)]
     limit_price: Option<String>,
+    #[pyo3(get)]
+    kind: &'static str,
+    #[pyo3(get)]
+    after_events: u64,
+    #[pyo3(get)]
+    depth: usize,
+    #[pyo3(get)]
+    threshold: Option<String>,
     plan: Plan,
 }
 
@@ -48,13 +57,24 @@ impl Strategy {
                 "unsupported strategy or invalid threshold/quantity",
             ));
         }
-        Self::instruction(
+        if instrument.trim().is_empty() {
+            return Err(invalid("empty instrument"));
+        }
+        let plan = Plan::Once {
+            direction: super::side(&side)?,
+            limit: limit_price.as_deref().map(positive_price).transpose()?,
+        };
+        Ok(Self {
             instrument,
             side,
             quantity,
             limit_price,
-            Plan::Once(after_events),
-        )
+            kind: "once_after_events",
+            after_events,
+            depth: 0,
+            threshold: None,
+            plan,
+        })
     }
 
     #[staticmethod]
@@ -64,7 +84,10 @@ impl Strategy {
         threshold: String,
         quantity: u64,
     ) -> PyResult<Self> {
-        ImbalanceStrategy::new(
+        if instrument.trim().is_empty() {
+            return Err(invalid("empty instrument"));
+        }
+        let strategy = ImbalanceStrategy::new(
             InstrumentId(instrument.clone()),
             depth,
             decimal(&threshold)?,
@@ -76,7 +99,11 @@ impl Strategy {
             side: "both".into(),
             quantity,
             limit_price: None,
-            plan: Plan::Imbalance { depth, threshold },
+            kind: "imbalance",
+            after_events: 0,
+            depth,
+            threshold: Some(threshold),
+            plan: Plan::Imbalance(strategy),
         })
     }
 
@@ -109,125 +136,63 @@ impl Strategy {
             lot_size,
         )
         .map_err(config_error)?;
-        Self::instruction(
-            instrument,
-            side,
-            quantity,
-            limit_price,
-            Plan::Twap {
-                schedule,
-                repeat_daily,
-            },
+        let strategy = Twap::new(
+            InstrumentId(instrument.clone()),
+            super::side(&side)?,
+            schedule,
+            limit_price.as_deref().map(positive_price).transpose()?,
+            repeat_daily,
         )
-    }
-
-    #[getter]
-    fn kind(&self) -> &'static str {
-        match self.plan {
-            Plan::Once(_) => "once_after_events",
-            Plan::Imbalance { .. } => "imbalance",
-            Plan::Twap { .. } => "twap",
-        }
-    }
-
-    #[getter]
-    fn after_events(&self) -> u64 {
-        match self.plan {
-            Plan::Once(n) => n,
-            _ => 0,
-        }
-    }
-
-    #[getter]
-    fn depth(&self) -> usize {
-        match self.plan {
-            Plan::Imbalance { depth, .. } => depth,
-            _ => 0,
-        }
-    }
-
-    #[getter]
-    fn threshold(&self) -> Option<&str> {
-        match &self.plan {
-            Plan::Imbalance { threshold, .. } => Some(threshold),
-            _ => None,
-        }
-    }
-}
-
-impl Strategy {
-    fn instruction(
-        instrument: String,
-        side: String,
-        quantity: u64,
-        limit_price: Option<String>,
-        plan: Plan,
-    ) -> PyResult<Self> {
-        super::side(&side)?;
-        if instrument.trim().is_empty() {
-            return Err(invalid("empty instrument"));
-        }
-        if let Some(price) = &limit_price {
-            positive_price(price)?;
-        }
+        .map_err(config_error)?;
         Ok(Self {
             instrument,
             side,
             quantity,
             limit_price,
-            plan,
+            kind: "twap",
+            after_events: 0,
+            depth: 0,
+            threshold: None,
+            plan: Plan::Twap {
+                strategy,
+                schedule,
+                repeat_daily,
+            },
         })
     }
+}
 
-    pub(super) fn install(&self, engine: &mut BacktestEngine) -> PyResult<Value> {
-        let instrument = InstrumentId(self.instrument.clone());
-        let limit = self
-            .limit_price
-            .as_deref()
-            .map(positive_price)
-            .transpose()?;
+impl Strategy {
+    pub(super) fn install(&self, engine: &mut BacktestEngine) -> Value {
         let mut spec = json!({
-            "kind": self.kind(), "instrument": self.instrument,
-            "after_events": self.after_events(), "side": self.side,
-            "quantity": self.quantity, "depth": self.depth(),
-            "threshold": self.threshold(), "limit_price": self.limit_price
+            "kind": self.kind, "instrument": self.instrument,
+            "after_events": self.after_events, "side": self.side,
+            "quantity": self.quantity, "depth": self.depth,
+            "threshold": self.threshold, "limit_price": self.limit_price
         });
         match &self.plan {
-            Plan::Once(count) => {
+            Plan::Once { direction, limit } => {
                 let order = MarketOrder {
-                    instrument,
-                    side: side(&self.side)?,
+                    instrument: InstrumentId(self.instrument.clone()),
+                    side: *direction,
                     quantity: self.quantity,
                 };
                 engine.add_strategy(AfterEvents {
-                    count: *count,
-                    request: Some(Request { order, limit }),
+                    count: self.after_events,
+                    request: Some(Request { order, limit: *limit }),
                 });
             }
-            Plan::Imbalance { depth, threshold } => {
-                engine.add_strategy(
-                    ImbalanceStrategy::new(instrument, *depth, decimal(threshold)?, self.quantity)
-                        .map_err(config_error)?,
-                );
-            }
+            Plan::Imbalance(strategy) => engine.add_strategy(strategy.clone()),
             Plan::Twap {
+                strategy,
                 schedule,
                 repeat_daily,
             } => {
                 spec["schedule"] = json!(schedule);
                 spec["repeat_daily"] = json!(repeat_daily);
-                engine.add_strategy(
-                    Twap::new(
-                        instrument,
-                        side(&self.side)?,
-                        *schedule,
-                        limit,
-                        *repeat_daily,
-                    )
-                    .map_err(config_error)?,
-                );
+                engine.add_strategy(strategy.clone());
             }
         }
-        Ok(spec)
+        spec
     }
 }

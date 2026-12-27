@@ -100,6 +100,7 @@ impl TwapCursor {
 /// can release a slice. An optional limit caps each IOC sweep. Partial fills
 /// and rejections expire with the child. No quantity is carried into a later
 /// window or another session.
+#[derive(Clone)]
 pub struct Twap {
     instrument: InstrumentId,
     side: Side,

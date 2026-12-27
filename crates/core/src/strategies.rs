@@ -121,6 +121,7 @@ impl NativeStrategy for AfterEvents {
 
 /// One buy on entry into the positive band, one inventory-limited sell
 /// on entry into the negative band. A neutral signal rearms either side.
+#[derive(Clone)]
 pub struct ImbalanceStrategy {
     instrument: InstrumentId,
     depth: usize,
