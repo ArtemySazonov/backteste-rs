@@ -81,8 +81,13 @@ fn rejects_split_records_invalid_utf8_and_bad_trade_prices() {
 
 #[test]
 fn headers_and_end_of_file_are_unambiguous() {
-    for header in ["", "NO,SEC,X,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n"] {
-        let error = MoexEventSource::from_reader(header.as_bytes()).err().unwrap();
+    for header in [
+        "",
+        "NO,SEC,X,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n",
+    ] {
+        let error = MoexEventSource::from_reader(header.as_bytes())
+            .err()
+            .unwrap();
         assert!(error.contains("line 1: header: expected"), "{error}");
     }
     let mut empty = source("\n\r\n");
@@ -130,6 +135,9 @@ fn an_io_failure_after_a_header_is_not_a_clean_eof() {
         }
     }
     let mut input = MoexEventSource::from_reader(HEADER_LINE.as_bytes().chain(Broken)).unwrap();
-    assert_eq!(input.next_event().unwrap_err().0, "line 2: storage unavailable");
+    assert_eq!(
+        input.next_event().unwrap_err().0,
+        "line 2: storage unavailable"
+    );
     assert!(MoexEventSource::from_reader(Broken).is_err());
 }

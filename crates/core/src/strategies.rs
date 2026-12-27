@@ -55,6 +55,12 @@ impl std::fmt::Display for ConfigError {
 }
 impl std::error::Error for ConfigError {}
 
+impl From<ConfigError> for String {
+    fn from(error: ConfigError) -> Self {
+        error.0
+    }
+}
+
 impl StrategyFactory {
     pub fn build(spec: StrategySpec) -> Result<Box<dyn RustStrategy>, ConfigError> {
         if spec.kind != "once_after_events" || spec.quantity == 0 {

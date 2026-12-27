@@ -92,9 +92,7 @@ pub(super) struct HistoryPy {
 }
 impl HistoryPy {
     fn slot(&mut self) -> PyResult<&mut Option<AlternativeHistory>> {
-        self.inner
-            .get_mut()
-            .map_err(|_| runtime("history unavailable"))
+        exclusive(&mut self.inner, "history")
     }
     fn open(&mut self) -> PyResult<&mut AlternativeHistory> {
         self.slot()?

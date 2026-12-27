@@ -181,7 +181,8 @@ fn invalid_depth_and_unrepresentable_spreads_return_errors() {
     let mut book = Book::new();
     assert_eq!(imbalance(&book, 0).unwrap_err(), "depth must be positive");
     book.apply(&add(1, Side::Buy, "0.01", 1)).unwrap();
-    book.apply(&add(2, Side::Sell, &i128::MAX.to_string(), 1)).unwrap();
+    book.apply(&add(2, Side::Sell, &i128::MAX.to_string(), 1))
+        .unwrap();
     let mut state = FeatureState::default();
     let cfg = FeatureConfig::default();
     let error = state.sample(&cfg, &book, 1).unwrap_err();

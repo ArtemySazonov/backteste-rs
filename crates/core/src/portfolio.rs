@@ -61,6 +61,14 @@ pub struct Portfolio {
     marks: HashMap<InstrumentId, Decimal>,
 }
 
+/// Valuation is checked at each write. Reporting can copy the last
+/// committed metrics without another potentially fallible calculation.
+impl From<&Portfolio> for Metrics {
+    fn from(portfolio: &Portfolio) -> Self {
+        portfolio.metrics
+    }
+}
+
 impl Portfolio {
     pub fn new(starting_cash: Decimal) -> Self {
         Self {
@@ -90,7 +98,7 @@ impl Portfolio {
     }
 
     pub fn metrics(&self) -> Result<Metrics, ExecutionError> {
-        Ok(self.metrics)
+        Ok(self.into())
     }
 
     /// Update a local copy first so an arithmetic error cannot partially change

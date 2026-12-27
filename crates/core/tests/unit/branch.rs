@@ -160,3 +160,25 @@ fn continuation_advances_source_time_before_accepting_instructions() {
         .unwrap_err();
     assert!(error.contains("outside replay window"));
 }
+
+#[test]
+fn invalid_source_or_configuration_never_publishes_a_prefix() {
+    struct Offline;
+    impl EventSource for Offline {
+        fn next_event(&mut self) -> Result<Option<OrderEvent>, FeedError> {
+            Err(FeedError("no data".into()))
+        }
+    }
+
+    let mut cfg = config("0");
+    let load = |instruments: &[InstrumentConfig]| {
+        HistoryBranch::load(&mut Offline, instruments, OPEN, cfg.replay.clone(), 20, |_| {
+            panic!("unexpected output")
+        })
+        .err()
+        .unwrap()
+    };
+    assert_eq!(load(&cfg.instruments), "no data");
+    cfg.instruments.push(cfg.instruments[0].clone());
+    assert!(load(&cfg.instruments).contains("duplicate instrument"));
+}

@@ -46,3 +46,9 @@ fn rejects_missing_columns_missing_rows_and_invalid_metadata() {
         assert!(parse(&payload).unwrap_err().contains(reason));
     }
 }
+
+#[test]
+fn timestamps_cannot_wrap_to_a_future_retrieval_date() {
+    assert_eq!(timestamp(UNIX_EPOCH).unwrap(), "unix-seconds:0");
+    assert!(timestamp(UNIX_EPOCH - std::time::Duration::from_secs(1)).is_err());
+}

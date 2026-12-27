@@ -219,8 +219,14 @@ fn state_loading_filters_without_running_strategies_and_refuses_reuse() {
     assert_eq!(engine.stats().skipped, 1);
     assert_eq!(engine.max_live_orders(), 1);
     assert!(engine.set_max_live_orders(2).is_err());
-    assert!(matches!(engine.load_state(&mut rows), Err(RunError::Config(_))));
-    assert_eq!(engine.snapshot(&InstrumentId("X".into())).unwrap().asks[0].visible, 2);
+    assert!(matches!(
+        engine.load_state(&mut rows),
+        Err(RunError::Config(_))
+    ));
+    assert_eq!(
+        engine.snapshot(&InstrumentId("X".into())).unwrap().asks[0].visible,
+        2
+    );
 }
 
 #[test]
@@ -232,7 +238,9 @@ fn a_bad_state_load_never_exposes_the_valid_prefix() {
         event(2, "X", Side::Buy, 1, OrderAction::Cancel, "9", 2, None),
     ]);
     let error = engine.load_state(&mut rows).unwrap_err();
-    assert!(matches!(error, RunError::Source(e) if e.contains("Overfill") && e.contains("remaining 1")));
+    assert!(
+        matches!(error, RunError::Source(e) if e.contains("Overfill") && e.contains("remaining 1"))
+    );
     assert_eq!(engine.load_state(&mut rows), Err(RunError::Poisoned));
     assert!(engine.snapshot(&InstrumentId("X".into())).is_none());
 }
@@ -254,7 +262,10 @@ fn a_fatal_execution_error_is_not_a_risk_rejection() {
         }),
     });
     let row = event(1, "X", Side::Sell, 1, OrderAction::Add, "2", 1, None);
-    assert_eq!(engine.run(Source(vec![row])), Err(RunError::Execution(ExecutionError::UnknownInstrument)));
+    assert_eq!(
+        engine.run(Source(vec![row])),
+        Err(RunError::Execution(ExecutionError::UnknownInstrument))
+    );
     assert_eq!(engine.stats().rejected, 0);
     assert!(engine.rejections().is_empty());
 }

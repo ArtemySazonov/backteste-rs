@@ -26,6 +26,14 @@ fn invalid(s: impl Into<String>) -> PyErr {
 fn runtime(s: impl Into<String>) -> PyErr {
     PyRuntimeError::new_err(s.into())
 }
+
+fn config_error(error: ConfigError) -> PyErr {
+    invalid(error.0)
+}
+
+fn exclusive<'a, T>(state: &'a mut Mutex<T>, name: &str) -> PyResult<&'a mut T> {
+    state.get_mut().map_err(|_| runtime(format!("{name} unavailable")))
+}
 fn decimal(value: &str) -> PyResult<Decimal> {
     value
         .parse()
@@ -105,9 +113,6 @@ fn transform_batch(
         .import("pyarrow")?
         .call_method1("record_batch", (dict,))?;
     let extra = RecordBatch::from_pyarrow_bound(&columns)?;
-    if extra.num_rows() != batch.num_rows() {
-        return Err(invalid("callback returned wrong row count"));
-    }
     let (schema, mut columns, _) = batch.into_parts();
     let (added, arrays, _) = extra.into_parts();
     let fields = schema
@@ -118,7 +123,7 @@ fn transform_batch(
         .collect::<Vec<_>>();
     columns.extend(arrays);
     RecordBatch::try_new(arrow_schema::Schema::new(fields).into(), columns)
-        .map_err(|e| invalid(e.to_string()))
+        .map_err(|e| invalid(format!("callback returned invalid columns or wrong row count: {e}")))
 }
 
 fn archives(
@@ -167,10 +172,10 @@ fn calculate_features(
 ) -> PyResult<RunReportPy> {
     let mut engine =
         BacktestEngine::features_only(config.instruments.clone(), config.replay.clone())
-            .map_err(|e| invalid(e.0))?;
+            .map_err(config_error)?;
     engine
         .set_max_live_orders(config.max_live_orders)
-        .map_err(|e| invalid(e.0))?;
+        .map_err(config_error)?;
     py.detach(move || {
         archives(
             &mut engine,
@@ -193,9 +198,7 @@ struct BacktestEnginePy {
 }
 impl BacktestEnginePy {
     fn inner(&mut self) -> PyResult<&mut BacktestEngine> {
-        self.engine
-            .get_mut()
-            .map_err(|_| runtime("engine unavailable"))
+        exclusive(&mut self.engine, "engine")
     }
 }
 #[pymethods]
@@ -217,7 +220,7 @@ impl BacktestEnginePy {
                 engine.run(MoexEventSource::from_path(&path)?)
             }
             .map_err(|e| format!("{}: {e:?}", path.display()))?;
-            RunReportPy::plain(engine, report)
+            Ok::<_, String>(RunReportPy::plain(engine, report))
         })
         .map_err(runtime)
     }
@@ -311,3 +314,7 @@ fn backteste_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(calculate_features, module)?)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/mod.rs"]
+mod tests;

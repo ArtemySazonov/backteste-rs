@@ -60,14 +60,19 @@ def export(run, report, sources):
 def missed_functions(functions, sources):
     # A generic definition can have multiple LLVM instantiations with one span.
     calls = defaultdict(int)
+    symbols = {}
     for function in functions:
         start, column, end, _, _, file_id, *_ = function["regions"][0]
         path = Path(function["filenames"][file_id]).resolve()
         if path in sources:
-            calls[path, start, column, end] += function["count"]
+            key = path, start, column, end
+            calls[key] += function["count"]
+            symbols[key] = function["name"]
     for (path, start, column, end), hits in sorted(calls.items()):
         if not hits:
             print("UNCALLED", path.relative_to(Path.cwd()), start, column, end)
+            if path.name in ("history.rs", "strategy.rs", "reports.rs"):
+                print("SYMBOL", symbols[path, start, column, end][-180:])
 
 
 def lines_by_file(lcov):

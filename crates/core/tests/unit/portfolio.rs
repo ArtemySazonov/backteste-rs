@@ -142,13 +142,18 @@ fn unchanged_marks_are_idempotent_and_invalid_marks_leave_basis_intact() {
     let mut portfolio = Portfolio::new(d("100"));
     let buy = order(Side::Buy, 2);
     let id = &buy.instrument;
-    portfolio.execute(&buy, None, &depth("9", "10", 2), &ReplayConfig::default()).unwrap();
+    portfolio
+        .execute(&buy, None, &depth("9", "10", 2), &ReplayConfig::default())
+        .unwrap();
     portfolio.mark(id, d("8")).unwrap();
     let before = portfolio.metrics().unwrap();
     assert_eq!(before.max_drawdown, d("0.04"));
     portfolio.mark(id, d("8")).unwrap();
     for invalid in [d("0"), d("-1")] {
-        assert_eq!(portfolio.mark(id, invalid), Err(ExecutionError::InvalidPrice));
+        assert_eq!(
+            portfolio.mark(id, invalid),
+            Err(ExecutionError::InvalidPrice)
+        );
     }
     assert_eq!(portfolio.metrics().unwrap(), before);
     assert_eq!(portfolio.average_cost(id), Some(d("10")));

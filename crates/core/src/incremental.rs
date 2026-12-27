@@ -40,7 +40,7 @@ impl IncrementalReplay {
             return Err("configure instruments and positive replay limits".into());
         }
         Ok(Self {
-            replay: Replay::new(instruments, config.book_backend).map_err(|e| e.0)?,
+            replay: Replay::new(instruments, config.book_backend)?,
             instruments: instruments.to_vec(),
             config,
             max_live_orders,
@@ -87,7 +87,7 @@ impl IncrementalReplay {
 
     pub fn reset_day(&mut self) -> Result<(), String> {
         self.finish()?;
-        self.replay = Replay::new(&self.instruments, self.config.book_backend).map_err(|e| e.0)?;
+        self.replay = Replay::new(&self.instruments, self.config.book_backend)?;
         Ok(())
     }
 }

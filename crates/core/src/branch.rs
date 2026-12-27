@@ -88,10 +88,10 @@ impl HistoryBranch {
         {
             return Err("invalid instruments, cutoff or replay limits".into());
         }
-        let mut ledger = Replay::new(instruments, config.book_backend).map_err(|e| e.0)?;
+        let mut ledger = Replay::new(instruments, config.book_backend)?;
         let mut matchers = HashMap::with_capacity(instruments.len());
         for id in ledger.books.keys() {
-            let matcher = Matcher::with_backend(config.book_backend).map_err(|e| e.0)?;
+            let matcher = Matcher::with_backend(config.book_backend)?;
             matchers.insert(id.clone(), matcher);
         }
         let mut sequence = 0_u64;

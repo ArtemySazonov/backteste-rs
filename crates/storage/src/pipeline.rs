@@ -60,11 +60,7 @@ pub fn run_archives<'a>(
         if stats.event_count == 0 {
             return Err("no events for configured instruments".into());
         }
-        let metrics = engine
-            .account()
-            .map(|p| p.metrics())
-            .transpose()
-            .map_err(|e| format!("{e:?}"))?;
+        let metrics = engine.account().map(Metrics::from);
         let cfg = engine.config();
         let instruments: Vec<_> = cfg
             .instruments

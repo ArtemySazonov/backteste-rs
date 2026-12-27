@@ -52,7 +52,7 @@ pub(super) fn book_backend(
     };
     backend
         .validate(instruments.len())
-        .map_err(|error| invalid(error.0))?;
+        .map_err(config_error)?;
     Ok(backend)
 }
 
@@ -175,13 +175,13 @@ impl BacktestConfigPy {
         } else {
             BacktestEngine::new(self.config.clone())
         }
-        .map_err(|e| invalid(e.0))?;
+        .map_err(config_error)?;
         engine
             .set_max_live_orders(self.max_live_orders)
-            .map_err(|e| invalid(e.0))?;
+            .map_err(config_error)?;
         engine
             .set_fail_on_rejection(self.fail_on_rejection)
-            .map_err(|e| invalid(e.0))?;
+            .map_err(config_error)?;
         let specs = self
             .strategies
             .iter()

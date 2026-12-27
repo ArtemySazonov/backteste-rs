@@ -70,7 +70,7 @@ impl Strategy {
             decimal(&threshold)?,
             quantity,
         )
-        .map_err(|e| invalid(e.0))?;
+        .map_err(config_error)?;
         Ok(Self {
             instrument,
             side: "both".into(),
@@ -108,7 +108,7 @@ impl Strategy {
             quantity,
             lot_size,
         )
-        .map_err(|e| invalid(e.0))?;
+        .map_err(config_error)?;
         Self::instruction(
             instrument,
             side,
@@ -207,7 +207,7 @@ impl Strategy {
             Plan::Imbalance { depth, threshold } => {
                 engine.add_strategy(
                     ImbalanceStrategy::new(instrument, *depth, decimal(threshold)?, self.quantity)
-                        .map_err(|e| invalid(e.0))?,
+                        .map_err(config_error)?,
                 );
             }
             Plan::Twap {
@@ -224,7 +224,7 @@ impl Strategy {
                         limit,
                         *repeat_daily,
                     )
-                    .map_err(|e| invalid(e.0))?,
+                    .map_err(config_error)?,
                 );
             }
         }

@@ -27,13 +27,18 @@ fn unreadable_inputs_and_incomplete_rows_are_not_silent_end_of_session() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("day.zip");
     fs::write(&path, b"partial archive").unwrap();
-    assert!(discover(std::slice::from_ref(&path)).unwrap_err().contains("missing ZIP end"));
+    assert!(discover(std::slice::from_ref(&path))
+        .unwrap_err()
+        .contains("missing ZIP end"));
     assert!(backteste_rs_moex::MoexEventSource::from_path(dir.path().join("absent")).is_err());
     archive(&path, &[(MEMBER, LOG)], CompressionMethod::Stored);
     let session = discover(&[path]).unwrap().remove(0);
     let records = session.replay_through(35_999_999_999, drain).unwrap();
     assert!(records.is_empty());
-    assert_eq!(session.replay_through(36_000_000_000, drain).unwrap().len(), 2);
+    assert_eq!(
+        session.replay_through(36_000_000_000, drain).unwrap().len(),
+        2
+    );
 }
 
 #[test]
@@ -43,7 +48,9 @@ fn directory_entries_are_not_sessions() {
     let mut writer = ZipWriter::new(File::create(&path).unwrap());
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     writer.add_directory("logs/", options).unwrap();
-    writer.start_file(format!("logs/{MEMBER}"), options).unwrap();
+    writer
+        .start_file(format!("logs/{MEMBER}"), options)
+        .unwrap();
     writer.write_all(LOG.as_bytes()).unwrap();
     writer.finish().unwrap();
     let sessions = discover(&[path]).unwrap();
@@ -57,7 +64,9 @@ fn invalid_zip64_locator_target_fails_before_decompression() {
     let path = dir.path().join("bad.zip");
     let mut writer = ZipWriter::new(File::create(&path).unwrap());
     writer.set_raw_zip64_extensible_data_sector(Box::new([]));
-    writer.start_file(MEMBER, SimpleFileOptions::default()).unwrap();
+    writer
+        .start_file(MEMBER, SimpleFileOptions::default())
+        .unwrap();
     writer.write_all(LOG.as_bytes()).unwrap();
     writer.finish().unwrap();
     let mut bytes = fs::read(&path).unwrap();

@@ -162,3 +162,12 @@ def test_fetch_reports_timeout_and_closes_failed_reads(monkeypatch):
     with pytest.raises(RuntimeError, match="MOEX ISS response failed"):
         fetch()
     stream.close.assert_called_once_with()
+
+def test_close_failure_prevents_returning_a_snapshot(monkeypatch):
+    stream = Mock()
+    stream.read.return_value = b"{}"
+    stream.close.side_effect = OSError("close failed")
+    monkeypatch.setattr("urllib.request.urlopen", Mock(return_value=stream))
+    with pytest.raises(RuntimeError, match="MOEX ISS close failed"):
+        fetch()
+    stream.close.assert_called_once_with()

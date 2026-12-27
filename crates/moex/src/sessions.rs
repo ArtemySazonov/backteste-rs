@@ -123,8 +123,7 @@ fn open_zip(mut file: File) -> Result<ZipArchive<File>, String> {
     if zip.has_duplicate_names() || count != zip.len() {
         return Err("duplicate ZIP member name or inconsistent entry count".into());
     }
-    zip.validate_header_consistency()
-        .map_err(message)?;
+    zip.validate_header_consistency().map_err(message)?;
     Ok(zip)
 }
 

@@ -61,12 +61,16 @@ fn invalid_strategy_parameters_report_actionable_errors() {
     let zero = Decimal::default();
     let one = Decimal::new(1, 0).unwrap();
     for (depth, threshold, qty) in [(0, one, 1), (1, zero, 1), (1, one, 0)] {
-        let error = ImbalanceStrategy::new(symbol.clone(), depth, threshold, qty).err().unwrap();
+        let error = ImbalanceStrategy::new(symbol.clone(), depth, threshold, qty)
+            .err()
+            .unwrap();
         assert!(error.to_string().contains("depth and quantity"));
     }
     let schedule = TwapSchedule::new(0, 1000, 2, 4, 1).unwrap();
     for (instrument, limit) in [(symbol, Some(zero)), (InstrumentId(" ".into()), None)] {
-        let error = Twap::new(instrument, Side::Sell, schedule, limit, false).err().unwrap();
+        let error = Twap::new(instrument, Side::Sell, schedule, limit, false)
+            .err()
+            .unwrap();
         assert!(error.to_string().contains("instrument or price limit"));
     }
 }

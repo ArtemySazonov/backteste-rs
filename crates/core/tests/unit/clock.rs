@@ -6,7 +6,10 @@ fn wall_clock_steps_do_not_reverse_elapsed_time() {
     let first = ClockReading::from_times(UNIX_EPOCH + second, Duration::ZERO).unwrap();
     let later = ClockReading::from_times(UNIX_EPOCH, second).unwrap();
     assert_eq!(later.age_since(first), Ok(1_000_000));
-    assert_eq!(first.age_since(later).unwrap_err(), "monotonic clock went backwards");
+    assert_eq!(
+        first.age_since(later).unwrap_err(),
+        "monotonic clock went backwards"
+    );
     assert!(ClockReading::from_times(UNIX_EPOCH - second, second).is_err());
 }
 

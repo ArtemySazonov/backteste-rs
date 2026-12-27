@@ -137,14 +137,10 @@ impl From<Summary> for RunReportPy {
     }
 }
 impl RunReportPy {
-    pub fn plain(engine: &BacktestEngine, result: RunReport) -> Result<Self, String> {
+    pub fn plain(engine: &BacktestEngine, result: RunReport) -> Self {
         let mut report = Self::from(Summary {
             stats: engine.stats(),
-            metrics: engine
-                .account()
-                .map(|p| p.metrics())
-                .transpose()
-                .map_err(|e| format!("{e:?}"))?,
+            metrics: engine.account().map(Metrics::from),
         });
         report.reports = result.executions;
         report.rejections = engine
@@ -152,6 +148,6 @@ impl RunReportPy {
             .iter()
             .map(|(seq, order, error)| (*seq, order.instrument.0.clone(), format!("{error:?}")))
             .collect();
-        Ok(report)
+        report
     }
 }
