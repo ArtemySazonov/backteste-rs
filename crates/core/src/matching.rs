@@ -139,17 +139,26 @@ impl Matcher {
         &mut self,
         cmd: &Command,
         limits: Limits,
-        emit: impl FnMut(&OrderEvent) -> Result<(), String>,
+        mut emit: impl FnMut(&OrderEvent) -> Result<(), String>,
     ) -> Result<usize, String> {
         if self.failed {
             return Err("cannot reuse matcher after failed output".into());
         }
         let plan = plan::Plan::build(self, cmd, limits)?;
-        self.book.transact(|batch| {
-            plan.visit(|row| batch.push(row).map_err(|error| describe(row, error)))?;
+        if plan.last_sequence == plan.incoming.sequence {
+            // A cancellation or a resting limit needs no staging maps.
+            let update = self.book.prepare(&plan.incoming)
+                .map_err(|error| describe(&plan.incoming, error))?;
             self.failed = true;
-            plan.visit(emit)
-        })?;
+            emit(&plan.incoming)?;
+            update.commit();
+        } else {
+            self.book.transact(|batch| {
+                plan.visit(|row| batch.push(row).map_err(|error| describe(row, error)))?;
+                self.failed = true;
+                plan.visit(emit)
+            })?;
+        }
         self.index(&plan.incoming);
         for maker in &plan.fills {
             self.retire(plan.maker_side, maker.price, maker.id);

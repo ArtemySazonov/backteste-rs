@@ -265,21 +265,25 @@ impl BacktestEngine {
     }
 
     fn apply(&mut self, e: &OrderEvent) -> Result<bool, RunError> {
-        let completed = self
-            .replay
-            .apply(e, &self.config.replay, self.max_live_orders)?;
-        self.stats.event_count = self
+        let count = self
             .stats
             .event_count
             .checked_add(1)
             .ok_or(RunError::Book(BookError::Overflow))?;
-        if completed && !self.quote_only {
-            if let Some(portfolio) = &mut self.portfolio {
-                portfolio
-                    .mark(&e.instrument, e.trade_price.ok_or(RunError::InvalidTrade)?)
-                    .map_err(RunError::Execution)?;
-            }
-        }
+        let completed = self.replay.apply_with(
+            e,
+            &self.config.replay,
+            self.max_live_orders,
+            |price| {
+                if !self.quote_only {
+                    if let Some(portfolio) = &mut self.portfolio {
+                        portfolio.mark(&e.instrument, price).map_err(RunError::Execution)?;
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        self.stats.event_count = count;
         Ok(completed)
     }
 

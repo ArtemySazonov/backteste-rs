@@ -39,10 +39,7 @@ impl Ledger {
             let price = *marks
                 .get(id)
                 .ok_or_else(|| format!("missing mark for {id}"))?;
-            let value = signed(
-                p.terms.notional(price, p.quantity.unsigned_abs())?,
-                p.quantity < 0,
-            )?;
+            let value = p.marked_value(price)?;
             let pnl = value.checked_sub(p.basis)?;
             let v = out.entry(p.terms.currency.clone()).or_default();
             v.unrealized_pnl = v.unrealized_pnl.checked_add(pnl)?;

@@ -160,3 +160,15 @@ fn unchanged_marks_are_idempotent_and_invalid_marks_leave_basis_intact() {
     portfolio.mark(id, d("11")).unwrap();
     assert_eq!(portfolio.metrics().unwrap().equity, d("102"));
 }
+
+#[test]
+fn unfunded_revaluation_has_no_return_denominator_or_drawdown() {
+    let p = Portfolio::new(d("0"));
+    let mut next = p.metrics().unwrap();
+    assert_eq!(p.revalue(&mut next, d("0")).unwrap(), d("0"));
+    assert_eq!(next, Metrics::default());
+    assert_eq!(p.revalue(&mut next, d("1")).unwrap(), d("1"));
+    assert_eq!(next.equity, d("1"));
+    assert_eq!(next.unrealized_pnl, d("1"));
+    assert_eq!(next.total_return, d("0"));
+}

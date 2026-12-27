@@ -73,6 +73,28 @@ fn transition(
     Ok((next, totals))
 }
 
+/// Holds the only mutable borrow of the exact state that was validated.
+/// Dropping the preparation aborts the row. Commit cannot return an error.
+#[must_use]
+pub(crate) struct PreparedUpdate<'a> {
+    book: &'a mut Book,
+    event: &'a OrderEvent,
+    order: Option<LiveOrder>,
+    level: Totals,
+}
+
+impl PreparedUpdate<'_> {
+    pub(crate) fn commit(self) {
+        let event = self.event;
+        self.book.put_order((event.side, event.order_id), self.order);
+        self.book.put_level((event.side, event.price), self.level);
+        if self.book.instrument.is_none() {
+            self.book.instrument = Some(event.instrument.clone());
+        }
+        self.book.sequence = event.sequence;
+    }
+}
+
 impl Book {
     fn put_order(&mut self, key: OrderKey, value: Option<LiveOrder>) {
         if let Some(order) = value {
@@ -92,19 +114,26 @@ impl Book {
     /// Apply one L3 event atomically. The hot path needs no staging maps.
     /// A trade reduces one order. Replay owns the trade-pair barrier.
     pub fn apply(&mut self, event: &OrderEvent) -> Result<(), BookError> {
+        self.prepare(event)?.commit();
+        Ok(())
+    }
+
+    pub(crate) fn prepare<'a>(
+        &'a mut self,
+        event: &'a OrderEvent,
+    ) -> Result<PreparedUpdate<'a>, BookError> {
         validate(self.sequence, self.instrument(), event)?;
         let key = (event.side, event.order_id);
         let prior = self.orders.get(&key).copied();
         let totals = self.side(event.side).get(event.price).unwrap_or_default();
         let (order, level) = transition(event, prior, totals)?;
 
-        self.put_order(key, order);
-        self.put_level((event.side, event.price), level);
-        if self.instrument.is_none() {
-            self.instrument = Some(event.instrument.clone());
-        }
-        self.sequence = event.sequence;
-        Ok(())
+        Ok(PreparedUpdate {
+            book: self,
+            event,
+            order,
+            level,
+        })
     }
 
     /// Apply a single-instrument batch in sequence order, or reject all rows.
@@ -158,13 +187,9 @@ pub(crate) struct Batch<'a> {
     edits: Edits,
 }
 
-impl<'a> Batch<'a> {
-    pub(crate) fn original(&self) -> &'a Book {
-        self.base
-    }
-
+impl Batch<'_> {
     pub(crate) fn push(&mut self, event: &OrderEvent) -> Result<(), BookError> {
-        let base = self.original();
+        let base = self.base;
         let edits = &mut self.edits;
         let instrument = base.instrument().or(edits.binding.as_ref());
         validate(self.sequence, instrument, event)?;

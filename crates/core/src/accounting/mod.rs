@@ -198,6 +198,12 @@ impl Holding {
         }
     }
 
+    /// Clearing and reporting must value long and short positions identically.
+    fn marked_value(&self, price: Decimal) -> Result<Decimal, String> {
+        let amount = self.terms.notional(price, self.quantity.unsigned_abs())?;
+        signed(amount, self.quantity < 0)
+    }
+
     fn deliver(&mut self, units: i64, due: u32, through: u32) -> Result<(), String> {
         let quantity = if due <= through {
             &mut self.settled
@@ -487,10 +493,16 @@ impl Transaction {
                 .checked_mul_u64(close)?
                 .checked_div(Decimal::new(held.unsigned_abs().into(), 0)?, 18)?
         };
-        let open = signed(
-            terms.notional(price, units.unsigned_abs() - close)?,
-            units < 0,
-        )?;
+        // A pure opening already has its signed notional. Only a reversal
+        // needs a second valuation for the portion beyond the old holding.
+        let open = if close == 0 {
+            delta
+        } else if close == units.unsigned_abs() {
+            ZERO
+        } else {
+            let amount = terms.notional(price, units.unsigned_abs() - close)?;
+            signed(amount, units < 0)?
+        };
         let basis_change = open.checked_sub(released)?;
         p.basis = p.basis.checked_add(basis_change)?;
         p.quantity = held.checked_add(units).ok_or("position overflow")?;

@@ -6,7 +6,7 @@ fn dec(text: &str) -> Decimal {
     text.parse().unwrap()
 }
 #[allow(clippy::too_many_arguments)]
-fn event(
+pub(crate) fn event(
     sequence: u64,
     instrument: &str,
     side: Side,
@@ -53,7 +53,7 @@ pub(crate) fn book_of(symbol: &str, bids: &[(&str, u64)], asks: &[(&str, u64)]) 
     }
     book
 }
-fn config(cash: &str) -> BacktestConfig {
+pub(crate) fn config(cash: &str) -> BacktestConfig {
     BacktestConfig {
         instruments: vec![InstrumentConfig {
             id: InstrumentId("X".into()),
@@ -81,7 +81,7 @@ fn strategy_and_engine_are_send() {
     assert_send::<Box<dyn RustStrategy>>();
     assert_send::<BacktestEngine>();
 }
-struct Source(Vec<OrderEvent>);
+pub(crate) struct Source(pub(crate) Vec<OrderEvent>);
 impl EventSource for Source {
     fn next_event(&mut self) -> Result<Option<OrderEvent>, FeedError> {
         if self.0.is_empty() {

@@ -179,3 +179,49 @@ fn exercise_cannot_drop_a_fractional_future_or_invent_an_underlying() {
         "exercise overflow",
     );
 }
+
+#[test]
+fn clearing_and_reporting_reject_the_same_off_grid_quote_without_mutation() {
+    let mut ledger = funded();
+    let mut contract = terms("F", Product::Future { tick_value: d("10") });
+    contract.tick_size = d("0.5");
+    ledger.book(&contract, &fill("short", Side::Sell, "100", 2)).unwrap();
+    let before = ledger.clone();
+    let message = ledger.valuation(&quotes("F", "99.99")).unwrap_err();
+    assert!(message.contains("tick grid"));
+    assert_eq!(ledger, before);
+    reject(
+        &mut ledger,
+        LedgerEvent::Clear {
+            instrument: "F".into(),
+            price: d("99.99"),
+            payment_date: D1,
+        },
+        &message,
+    );
+    assert_eq!(equity(&ledger, "F", "99"), d("10040"));
+    ledger.record("clear", LedgerEvent::Clear {
+        instrument: "F".into(),
+        price: d("99"),
+        payment_date: D1,
+    }).unwrap();
+    assert_eq!(ledger.cash("RUB"), d("10040"));
+    assert_eq!(equity(&ledger, "F", "99"), d("10040"));
+}
+
+#[test]
+fn expiring_a_flat_contract_is_terminal_without_cash_or_delivery() {
+    let mut ledger = funded();
+    let contract = terms("F", Product::Future { tick_value: d("1") });
+    ledger.record("listed", LedgerEvent::Terms(contract)).unwrap();
+    let expiry = LedgerEvent::Expire {
+        instrument: "F".into(),
+        underlying_price: d("10"),
+        payment_date: D2,
+    };
+    ledger.record("expiry", expiry.clone()).unwrap();
+    assert!(ledger.holdings()["F"].terminated);
+    assert_eq!(ledger.position("F"), 0);
+    assert_eq!(ledger.cash("RUB"), d("10000"));
+    reject(&mut ledger, expiry, "unknown or terminated");
+}

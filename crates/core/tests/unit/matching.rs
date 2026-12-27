@@ -323,3 +323,27 @@ fn bad_prefix_time_or_duplicate_add_never_changes_priority() {
     assert_eq!(matcher.book.remaining(Side::Sell, OrderId(2)), Some(1));
     assert!(matcher.ingest(&add(3, Side::Sell, 3, 101, 1)).is_err());
 }
+
+#[test]
+fn failed_single_row_output_preserves_binding_and_fifo() {
+    for cmd in [
+        command(Side::Sell, 1, CommandAction::Cancel),
+        command(Side::Sell, 2, CommandAction::Limit { price: price(100), quantity: 3 }),
+    ] {
+        let mut matcher = Matcher::default();
+        matcher.ingest(&add(1, Side::Sell, 1, 100, 2)).unwrap();
+        let original = matcher.book.clone();
+        let arrivals = matcher.arrival.clone();
+        let queues = matcher.queues.clone();
+        let result = matcher.submit(&cmd, &mut |_| Err("output lost".into()));
+        assert_eq!(result, Err("output lost".into()));
+        assert_eq!(matcher.book.sequence(), original.sequence());
+        assert_eq!(matcher.book.order_count(), original.order_count());
+        assert_eq!(matcher.book.remaining(Side::Sell, OrderId(1)), Some(2));
+        assert_eq!(matcher.book.remaining(Side::Sell, OrderId(2)), None);
+        assert!(matcher.book.levels(Side::Sell).eq(original.levels(Side::Sell)));
+        assert_eq!(matcher.arrival, arrivals);
+        assert_eq!(matcher.queues, queues);
+        assert!(matcher.failed);
+    }
+}

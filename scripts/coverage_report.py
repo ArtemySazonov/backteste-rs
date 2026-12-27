@@ -36,6 +36,7 @@ def export(run, report, sources):
         [tools / "llvm-profdata", "merge", "-sparse", *run.glob("test-*.profraw"), "-o", merged],
         check=True,
     )
+    subprocess.run([tools / "llvm-profdata", "show", "--counts", "--function=pymethod_get", merged], check=True)
     extension, *tests = objects(run / "binaries.jsonl")
     args = [extension, "-instr-profile", merged]
     for binary in tests:
@@ -58,14 +59,29 @@ def export(run, report, sources):
     for entry in data["files"]:
         if entry["summary"]["lines"]["covered"] != entry["summary"]["lines"]["count"]:
             print("SOURCE", entry["filename"], entry["summary"]["lines"])
+    by_line = defaultdict(int)
+    by_span = defaultdict(int)
     for f in data["functions"]:
         filename = f["filenames"][0]
         if "crates/python/src/" in filename and "pymethod_get" in f["name"]:
-            print("GETTER", f["name"][-120:], f["count"], f["regions"][0])
-        if "crates/core/src/" in filename or "crates/python/src/config.rs" in filename:
-            zeros = [r[:4] for r in f["regions"] if not r[4] and r[7] == 0]
-            if zeros:
-                print("ZERO", Path(filename).name, f["name"][-60:], zeros[:18])
+            print("GETTER", f["name"][-120:], f["count"], f["regions"])
+        if Path(filename) not in sources:
+            continue
+        start = tuple(f["regions"][0][:4])
+        for r in f["regions"]:
+            if r[7] == 0:
+                by_span[filename, tuple(r[:4])] += r[4]
+                for n in range(r[0], r[2] + 1):
+                    by_line[filename, start, n] += r[4]
+    lines = defaultdict(list)
+    for (filename, start, n), hits in sorted(by_line.items()):
+        if not hits:
+            lines[filename].append(n)
+    for filename, gaps in lines.items():
+        print("LLVM_GAPS", Path(filename).relative_to(Path.cwd()), *sorted(set(gaps)))
+    for (filename, span), hits in sorted(by_span.items()):
+        if not hits:
+            print("REGION", Path(filename).relative_to(Path.cwd()), *span)
     summary = {
         "totals": data["totals"],
         "files": {entry["filename"]: entry["summary"] for entry in data["files"]},

@@ -79,21 +79,18 @@ impl Replay {
 
     /// Include a deterministic example when a file or cutoff splits a pair.
     pub fn check_pairs(&self, context: &str) -> Result<(), String> {
-        let Err(error) = self.finish() else {
-            return Ok(());
-        };
-        let mut message = format!("{context}: {error:?}");
-        if let Some(((instrument, id), (side, volume, price))) = self
+        let Some(((instrument, id), (side, volume, price))) = self
             .pending
             .iter()
             .min_by_key(|((symbol, trade), _)| (&symbol.0, trade.0))
-        {
-            message.push_str(&format!(
-                ", instrument {}, trade {}, {side:?} volume {volume} at {price}",
-                instrument.0, id.0
-            ));
-        }
-        Err(message)
+        else {
+            return Ok(());
+        };
+        let error = RunError::UnmatchedTrade(self.pending.len());
+        Err(format!(
+            "{context}: {error:?}, instrument {}, trade {}, {side:?} volume {volume} at {price}",
+            instrument.0, id.0
+        ))
     }
 
     /// The caller poisons the run on error. Each leg updates its own historical
@@ -103,6 +100,18 @@ impl Replay {
         event: &OrderEvent,
         cfg: &ReplayConfig,
         max_live_orders: usize,
+    ) -> Result<bool, RunError> {
+        self.apply_with(event, cfg, max_live_orders, |_| Ok(()))
+    }
+
+    /// The hook runs only for a valid closing leg. If it rejects the mark,
+    /// the row, pairing indexes, capacity and clock all stay at the prior row.
+    pub(crate) fn apply_with(
+        &mut self,
+        event: &OrderEvent,
+        cfg: &ReplayConfig,
+        max_live_orders: usize,
+        on_trade: impl FnOnce(Decimal) -> Result<(), RunError>,
     ) -> Result<bool, RunError> {
         if self.sequence.is_some_and(|s| event.sequence <= s) {
             return Err(RunError::Book(BookError::Sequence));
@@ -135,7 +144,9 @@ impl Replay {
                     return Err(RunError::InvalidTrade);
                 }
 
-                book.apply(event).map_err(RunError::Book)?;
+                let update = book.prepare(event).map_err(RunError::Book)?;
+                on_trade(trade_price)?;
+                update.commit();
                 self.pending.remove(&key);
                 self.completed.insert(key);
                 completed = true;

@@ -238,10 +238,7 @@ impl Transaction {
             return Err("expected margined instrument".into());
         }
         let code = p.terms.currency.clone();
-        let value = signed(
-            p.terms.notional(price, p.quantity.unsigned_abs())?,
-            p.quantity < 0,
-        )?;
+        let value = p.marked_value(price)?;
         let variation = value.checked_sub(p.basis)?;
         p.basis = value;
         self.income(&code, variation, Some(due), Account::Realized(id.into()))
