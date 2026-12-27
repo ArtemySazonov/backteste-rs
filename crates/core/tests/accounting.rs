@@ -413,3 +413,12 @@ fn partial_sales_allocate_all_basis_on_final_close_and_are_settlement_neutral() 
     l.settle(D2).unwrap();
     assert_eq!(l.cash("RUB"), d("10010"));
 }
+
+#[path = "accounting/journal.rs"]
+mod journal;
+
+#[path = "accounting/actions.rs"]
+mod actions;
+
+#[path = "accounting/contracts.rs"]
+mod contracts;

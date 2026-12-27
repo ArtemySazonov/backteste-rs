@@ -38,5 +38,5 @@ jobs:
         if: always()
         with:
           name: workspace-coverage
-          path: target/coverage/report/workspace.lcov
+          path: target/coverage/report/
           if-no-files-found: warn

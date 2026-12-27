@@ -209,3 +209,52 @@ fn sweep_is_lazy_fused_and_does_not_read_past_a_complete_fill() {
         .next()
         .is_none());
 }
+
+#[test]
+fn l2_packets_are_atomic_and_loss_requires_a_complete_snapshot() {
+    assert!(L2Book::with_limit(0).is_err());
+    let mut book = L2Book::with_limit(2).unwrap();
+    let bid = (d("10"), 5);
+    let ask = (d("12"), 1);
+    let edit = (Side::Buy, d("10"), 4);
+    let new = (Side::Sell, d("11"), 7);
+    let remove = (Side::Sell, d("12"), 0);
+    for invalid in [
+        vec![edit, edit],
+        vec![edit, (Side::Sell, d("0"), 1)],
+        vec![edit, (Side::Sell, d("13"), 0)],
+        vec![edit, new],
+        vec![edit; 5],
+    ] {
+        book.snapshot(1, &[bid], &[ask]).unwrap();
+        assert!(book.update_batch(2, &invalid).is_err());
+        assert_eq!(book.sequence(), None);
+        for side in [Side::Buy, Side::Sell] {
+            assert!(book.levels(side).next().is_none());
+        }
+        assert!(book.update_batch(2, &[edit]).is_err());
+    }
+    book.snapshot(1, &[bid], &[ask]).unwrap();
+    book.update_batch(2, &[edit, new, remove]).unwrap();
+    assert_eq!(book.sequence(), Some(2));
+    assert_eq!(book.signals(1).unwrap().best_bid, Some((d("10"), 4)));
+    assert_eq!(book.signals(1).unwrap().best_ask, Some((d("11"), 7)));
+    assert!(book.snapshot(3, &[bid, bid], &[ask]).is_err());
+    assert!(book.signals(1).is_err());
+    book.snapshot(u64::MAX, &[bid], &[ask]).unwrap();
+    assert!(book.update_batch(0, &[edit]).is_err());
+    assert!(book.sequence().is_none());
+}
+
+#[test]
+fn failed_incremental_feed_never_recovers_from_a_late_leg() {
+    let invalid = IncrementalReplay::new(&[], ReplayConfig::default(), 1);
+    assert!(invalid.is_err());
+    let mut engine = feed();
+    let row = add(1, Side::Sell, "2", 1);
+    engine.apply(&row).unwrap();
+    assert!(engine.apply(&row).is_err());
+    assert!(engine.finish().is_err());
+    assert!(engine.reset_day().is_err());
+    assert!(engine.book(&row.instrument).is_none());
+}

@@ -46,7 +46,12 @@ def export(run, report, sources):
     lcov = report / "workspace.lcov"
     with lcov.open("w") as stream:
         subprocess.run([llvm, "export", "-format=lcov", *args], stdout=stream, check=True)
-    return lcov
+    summary = subprocess.check_output(
+        [llvm, "export", "-summary-only", *args], text=True
+    )
+    (report / "summary.json").write_text(summary)
+    totals = json.loads(summary)["data"][0]["totals"]
+    return lcov, totals
 
 
 def lines_by_file(lcov):
@@ -69,7 +74,8 @@ def main():
     sources = set(Path.cwd().glob("crates/*/src/**/*.rs"))
     if not sources:
         raise SystemExit("No production source files found")
-    counts = lines_by_file(export(args.run, args.report, sources))
+    lcov, totals = export(args.run, args.report, sources)
+    counts = lines_by_file(lcov)
     missing = sources.difference(counts)
     if missing:
         raise SystemExit(f"No coverage data for {sorted(missing)}")
@@ -82,9 +88,13 @@ def main():
         missed += len(gaps)
         if gaps:
             print("UNCOVERED", path.relative_to(Path.cwd()), *gaps)
-    print(f"Production lines: {total - missed}/{total} ({100 * (total - missed) / total:.4f}%)")
-    if args.check and missed:
-        raise SystemExit(f"{missed} production lines are uncovered")
+    print(f"Distinct source lines (LCOV): {total - missed}/{total}")
+    for name in ("lines", "functions", "regions"):
+        metric = totals[name]
+        print(f"LLVM {name}: {metric['covered']}/{metric['count']} ({metric['percent']:.4f}%)")
+    lines = totals["lines"]
+    if args.check and (missed or lines["covered"] != lines["count"]):
+        raise SystemExit("Production line coverage is below 100%")
 
 
 if __name__ == "__main__":

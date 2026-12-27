@@ -141,35 +141,43 @@ impl L2Book {
         bids: &[(Decimal, u64)],
         asks: &[(Decimal, u64)],
     ) -> Result<(), String> {
-        let result = self.replace(seq, bids, asks);
-        if result.is_err() {
-            self.invalidate();
+        match self.replacement(seq, bids, asks) {
+            Ok(book) => {
+                *self = book;
+                Ok(())
+            }
+            Err(error) => {
+                self.invalidate();
+                Err(error)
+            }
         }
-        result
     }
 
-    fn replace(
-        &mut self,
+    fn replacement(
+        &self,
         seq: u64,
         bids: &[(Decimal, u64)],
         asks: &[(Decimal, u64)],
-    ) -> Result<(), String> {
+    ) -> Result<Self, String> {
         if self.sequence.is_some_and(|last| seq <= last) {
             return Err("stale L2 snapshot".into());
         }
         if bids.len().saturating_add(asks.len()) > self.max_levels {
             return Err("L2 level limit exceeded".into());
         }
-        self.invalidate();
-        for (map, rows) in [(&mut self.bids, bids), (&mut self.asks, asks)] {
+        let mut next = Self {
+            max_levels: self.max_levels,
+            sequence: Some(seq),
+            ..Self::default()
+        };
+        for (map, rows) in [(&mut next.bids, bids), (&mut next.asks, asks)] {
             for &(price, size) in rows {
                 if price.coefficient() <= 0 || size == 0 || map.insert(price, size).is_some() {
                     return Err("invalid or duplicate L2 snapshot level".into());
                 }
             }
         }
-        self.sequence = Some(seq);
-        Ok(())
+        Ok(next)
     }
 
     pub fn update(
@@ -185,14 +193,28 @@ impl L2Book {
     /// One packet has one consecutive sequence, even across many levels.
     /// A zero quantity removes a level. Any error invalidates all depth.
     pub fn update_batch(&mut self, seq: u64, rows: &[(Side, Decimal, u64)]) -> Result<(), String> {
-        let result = self.patch(seq, rows);
-        if result.is_err() {
+        if let Err(error) = self.validate_packet(seq, rows) {
             self.invalidate();
+            return Err(error);
         }
-        result
+        for &(side, price, qty) in rows {
+            let levels = match side {
+                Side::Buy => &mut self.bids,
+                Side::Sell => &mut self.asks,
+            };
+            if qty == 0 {
+                levels.remove(&price);
+            } else {
+                levels.insert(price, qty);
+            }
+        }
+        self.sequence = Some(seq);
+        Ok(())
     }
 
-    fn patch(&mut self, seq: u64, rows: &[(Side, Decimal, u64)]) -> Result<(), String> {
+    // Validate the final cardinality, not a transient size halfway through
+    // a packet. The single-level hot path never allocates a duplicate index.
+    fn validate_packet(&self, seq: u64, rows: &[(Side, Decimal, u64)]) -> Result<(), String> {
         if self.sequence.and_then(|s| s.checked_add(1)) != Some(seq) {
             return Err("L2 gap or stale update, fresh snapshot required".into());
         }
@@ -200,24 +222,25 @@ impl L2Book {
             return Err("L2 packet exceeds limit".into());
         }
         let mut seen = HashSet::new();
+        let mut size = self.bids.len() + self.asks.len();
         for &(side, price, qty) in rows {
             if price.coefficient() <= 0 || (rows.len() > 1 && !seen.insert((side, price))) {
                 return Err("invalid or duplicate L2 price".into());
             }
-            let levels = match side {
-                Side::Buy => &mut self.bids,
-                Side::Sell => &mut self.asks,
+            let present = match side {
+                Side::Buy => self.bids.contains_key(&price),
+                Side::Sell => self.asks.contains_key(&price),
             };
-            if qty == 0 {
-                levels.remove(&price).ok_or("missing L2 level to remove")?;
-            } else {
-                levels.insert(price, qty);
+            match (present, qty) {
+                (false, 0) => return Err("missing L2 level to remove".into()),
+                (true, 0) => size -= 1,
+                (false, _) => size += 1,
+                (true, _) => {}
             }
         }
-        if self.bids.len() + self.asks.len() > self.max_levels {
+        if size > self.max_levels {
             return Err("L2 level limit exceeded".into());
         }
-        self.sequence = Some(seq);
         Ok(())
     }
 
