@@ -1,4 +1,5 @@
 use std::str::FromStr;
+use std::sync::Mutex;
 
 use backteste_rs_core::{
     BacktestConfig, BacktestEngine, Decimal, ExecutionReport, FeeSchedule, ImpactModel,
@@ -22,7 +23,7 @@ fn side(value: &str) -> PyResult<Side> {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object, frozen)]
 #[derive(Clone)]
 struct Strategy {
     #[pyo3(get)]
@@ -68,7 +69,6 @@ fn side_from_str(value: &str) -> PyResult<Side> {
 }
 
 #[pyclass(name = "BacktestConfig")]
-#[derive(Clone)]
 struct BacktestConfigPy {
     instruments: Vec<(String, u32, u32)>,
     starting_cash_rub: String,
@@ -96,7 +96,7 @@ impl BacktestConfigPy {
         max_execution_reports: usize,
         max_position: u64,
         observation: &str,
-        strategies: Vec<Py<Strategy>>,
+        strategies: Vec<Strategy>,
         completed_trade_pair_limit: usize,
     ) -> PyResult<Self> {
         if instruments.is_empty()
@@ -125,19 +125,13 @@ impl BacktestConfigPy {
         decimal(&starting_cash_rub)?;
         decimal(fee_rate)?;
         decimal(impact_per_unit)?;
-        Python::with_gil(|py| {
-            for strategy in &strategies {
-                let strategy = strategy.borrow(py);
-                if !names.contains(&strategy.instrument) {
-                    return Err(PyValueError::new_err(
-                        "strategy instrument is not configured",
-                    ));
-                }
+        for strategy in &strategies {
+            if !names.contains(&strategy.instrument) {
+                return Err(PyValueError::new_err(
+                    "strategy instrument is not configured",
+                ));
             }
-            Ok(())
-        })?;
-        let strategies =
-            Python::with_gil(|py| strategies.iter().map(|s| s.borrow(py).clone()).collect());
+        }
         Ok(Self {
             instruments,
             starting_cash_rub,
@@ -222,7 +216,7 @@ impl MarketOrderPy {
     }
 }
 
-#[pyclass(name = "Fill")]
+#[pyclass(name = "Fill", skip_from_py_object)]
 #[derive(Clone)]
 struct FillPy {
     #[pyo3(get)]
@@ -234,7 +228,7 @@ struct FillPy {
     #[pyo3(get)]
     impact: String,
 }
-#[pyclass(name = "ExecutionReport")]
+#[pyclass(name = "ExecutionReport", skip_from_py_object)]
 #[derive(Clone)]
 struct ExecutionReportPy {
     #[pyo3(get)]
@@ -279,7 +273,17 @@ fn report(report: ExecutionReport) -> ExecutionReportPy {
 
 #[pyclass(name = "BacktestEngine")]
 struct BacktestEnginePy {
-    engine: BacktestEngine,
+    // Rust strategies are Send. PyO3 also requires Sync for the wrapper.
+    // The exclusive Python borrow lets get_mut avoid locking during replay.
+    engine: Mutex<BacktestEngine>,
+}
+
+impl BacktestEnginePy {
+    fn inner(&mut self) -> PyResult<&mut BacktestEngine> {
+        self.engine
+            .get_mut()
+            .map_err(|_| PyRuntimeError::new_err("engine unavailable"))
+    }
 }
 
 #[pymethods]
@@ -288,13 +292,16 @@ impl BacktestEnginePy {
     fn new(config: &BacktestConfigPy) -> PyResult<Self> {
         let engine =
             BacktestEngine::new(config.build()?).map_err(|e| PyValueError::new_err(e.0))?;
-        Ok(Self { engine })
+        Ok(Self {
+            engine: Mutex::new(engine),
+        })
     }
 
     fn run(&mut self, py: Python<'_>, path: String) -> PyResult<RunReportPy> {
-        let result = py.allow_threads(|| {
+        let engine = self.inner()?;
+        let result = py.detach(move || {
             let source = MoexEventSource::from_path(path).map_err(|e| e.to_string())?;
-            self.engine.run(source).map_err(|e| format!("{e:?}"))
+            engine.run(source).map_err(|e| format!("{e:?}"))
         });
         let result: RunReport = result.map_err(PyRuntimeError::new_err)?;
         Ok(RunReportPy {
@@ -305,7 +312,7 @@ impl BacktestEnginePy {
     }
 
     fn submit_market_order(&mut self, order: &MarketOrderPy) -> PyResult<ExecutionReportPy> {
-        self.engine
+        self.inner()?
             .submit_market_order(MarketOrder {
                 instrument: InstrumentId(order.instrument.clone()),
                 side: side(&order.side)?,

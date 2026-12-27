@@ -1,6 +1,7 @@
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import backteste_rs
@@ -10,6 +11,34 @@ HEADER = "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE
 
 
 class PythonApiTests(unittest.TestCase):
+    def test_strategy_extraction_checks_type_and_instrument(self):
+        instruments = [("AAA", 2, 0)]
+        unknown = backteste_rs.Strategy("once_after_events", 1, "BBB", "buy", 1)
+        with self.assertRaisesRegex(ValueError, "strategy instrument is not configured"):
+            backteste_rs.BacktestConfig(instruments, "1000", strategies=[unknown])
+        with self.assertRaises(TypeError):
+            backteste_rs.BacktestConfig(instruments, "1000", strategies=[object()])
+
+    def test_engine_keeps_its_book_across_python_threads(self):
+        strategies = [backteste_rs.Strategy("once_after_events", 1, "AAA", "buy", 1)]
+        config = backteste_rs.BacktestConfig(
+            [("AAA", 2, 0)], "1000", observation="each_record", strategies=strategies
+        )
+        strategies.clear()
+        engine = backteste_rs.BacktestEngine(config)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "orders.csv"
+            path.write_text(HEADER + "1,AAA,S,100000000,1,1,10.25,2,,\n", encoding="utf-8")
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                report = pool.submit(engine.run, str(path)).result(timeout=5)
+
+        self.assertEqual(report.final_cash_rub, "989.75")
+        order = backteste_rs.MarketOrder("AAA", "buy", 2)
+        remaining = engine.submit_market_order(order)
+        self.assertEqual(remaining.vwap, "10.25")
+        self.assertEqual(remaining.fills[0].quantity, 1)
+        self.assertEqual(remaining.remainder, 1)
+
     def test_completed_trade_pair_limit_is_configurable_and_positive(self):
         config = backteste_rs.BacktestConfig(
             [("AAA", 2, 0)], "1000", completed_trade_pair_limit=7
@@ -76,11 +105,13 @@ class PythonApiTests(unittest.TestCase):
                     )
             thread = threading.Thread(target=worker)
             thread.start()
-            self.assertTrue(started.wait(timeout=1))
-            before = counter[0]
-            engine.run(str(path))
-            finished.set()
-            thread.join(timeout=1)
+            try:
+                self.assertTrue(started.wait(timeout=1))
+                before = counter[0]
+                engine.run(str(path))
+            finally:
+                finished.set()
+                thread.join(timeout=1)
 
         self.assertFalse(thread.is_alive())
         self.assertGreater(counter[0], before)
