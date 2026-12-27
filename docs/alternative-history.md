@@ -66,6 +66,12 @@ The default `replay_future=False` replaces everything after the cutoff with your
 - Unfilled limit quantity rests in the queue. An unfilled market remainder emits a cancellation. A command such as `bt.OrderCommand.cancel("101500000003", "SBER", "sell", 900002)` requires a live order and cancels its actual remaining quantity.
 - Only positive-price orders provide liquidity. Choose a cutoff outside auctions with no pending market orders or crossed prices. Only new adds initiate matches. Two orders already present at the cutoff do not automatically cross, even if they traded later in the source. Hidden quantity, latency, incomplete opening state and participant reactions cannot be inferred. FIFO is a scenario assumption.
 
+### When a command commits
+
+The matcher plans the entire price-time sweep and reserves sequence and trade IDs before publishing a row. It validates the incoming order, every maker and taker leg, and any cancellation against one staged book. Resting orders and cancellations take the single-row path. The book, FIFO priority, counters and clock advance together after the sink accepts every row.
+
+A Rust callback can receive a valid prefix of a command before reporting a write failure. Buffer or stage those rows until the call succeeds. A sink failure makes the matcher unavailable and the caller must discard that staged output. The Parquet writer does this for the whole scenario. A later invalid order cannot leave a published prefix.
+
 ## Store and replay
 
 A successful context exit closes and publishes the Zstandard-compressed Parquet file. Without a context manager, call `finish()` to publish and obtain the total row count, or `abort()` to discard it. Use a new destination. Invalid commands, output errors and uncaught exceptions discard staged output. An empty history cannot be published. A forced process termination may leave a temporary file.

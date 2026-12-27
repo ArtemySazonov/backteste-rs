@@ -189,3 +189,51 @@ fn failed_output_aborts_consumption_and_blocks_a_second_session() {
         assert_eq!(source.0.len(), remaining);
     }
 }
+
+#[test]
+fn an_invalid_streamed_order_has_context_and_blocks_all_consumers() {
+    let mut engine = BacktestEngine::new(config("100")).unwrap();
+    let mut rows = asks();
+    rows.0[1].order_id = rows.0[0].order_id;
+    let error = engine.run_session(&mut rows, &mut RecordingSink::default(), None).unwrap_err();
+    assert!(matches!(error, RunError::Source(message)
+        if message.contains("ConflictingAdd") && message.contains("sequence 2")));
+    assert_eq!(engine.stats.event_count, 1);
+    assert_eq!(rows.0.len(), 2);
+    assert!(engine.snapshot(&InstrumentId("X".into())).is_none());
+}
+
+#[test]
+fn a_completed_trade_in_analysis_mode_updates_features_without_an_account() {
+    let cfg = config("0");
+    let mut engine = BacktestEngine::features_only(cfg.instruments, cfg.replay).unwrap();
+    let mut source = Source(vec![
+        event(1, "Z", Side::Buy, 1, OrderAction::Add, "9", 1, None),
+        event(2, "X", Side::Buy, 1, OrderAction::Add, "9", 2, None),
+        event(3, "X", Side::Sell, 2, OrderAction::Add, "9", 2, None),
+        event(4, "X", Side::Sell, 2, OrderAction::Trade, "9", 1, Some(7)),
+        event(5, "X", Side::Buy, 1, OrderAction::Trade, "9", 1, Some(7)),
+    ]);
+    let mut sink = RecordingSink::default();
+    engine.run_session(&mut source, &mut sink, Some(&FeatureConfig::default())).unwrap();
+    assert_eq!(sink.features, [1, 2, 4]);
+    assert!(sink.equity.is_empty());
+    assert!(engine.account().is_none());
+    assert_eq!(engine.stats().skipped, 1);
+    assert_eq!(engine.replay.completed_trade_count(), 1);
+}
+
+#[test]
+fn quote_mode_enforces_the_retained_report_limit_before_reusing_depth() {
+    let mut cfg = config("0");
+    cfg.replay.max_execution_reports = 1;
+    let mut engine = BacktestEngine::quotes(cfg).unwrap();
+    engine.load_state(&mut asks()).unwrap();
+    let order = MarketOrder { instrument: InstrumentId("X".into()), side: Side::Buy, quantity: 3 };
+    let report = engine.submit_market_order(order.clone()).unwrap();
+    let before = engine.stats();
+    assert_eq!(engine.submit_market_order(order.clone()), Err(ExecutionError::ReportLimit));
+    assert_eq!(engine.stats(), before);
+    assert_eq!(engine.quote_market_order(&order).unwrap(), report);
+    assert_eq!(engine.account().unwrap().cash(), Decimal::default());
+}

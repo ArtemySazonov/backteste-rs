@@ -26,6 +26,14 @@ The [MOEX decoder](../crates/moex/src/lib.rs) assigns an increasing physical seq
 
 With `each_record`, the engine may observe each record after all open pairs settle. With `completed_trade_pair`, it additionally requires a completed trade. Feature sampling follows its own cadence behind the same barrier. The engine collects strategy requests from one observation before executing any of them.
 
+## Atomic updates
+
+A [single L3 update](../crates/core/src/orderbook/update.rs) validates the order lifetime, computes both level totals and reserves an exclusive borrow of the book. Dropping that preparation leaves the book untouched. Replay checks its event counter and any closing-leg portfolio mark before committing the row, pairing indexes and clock. Separate trades can be interleaved, so a first leg still changes its own order immediately behind the visibility barrier.
+
+Use `Book::apply_batch` when a feed supplies a group that must succeed together. An overlay records changed orders and levels and reads unchanged entries from the original book. A validation error discards the overlay. The commit step contains no fallible validation, arithmetic or external calls. Tree and ring storage follow the same rules.
+
+These guarantees cover returned errors while the caller owns the book. They do not provide crash recovery or a transaction over arbitrary callbacks. Replay stops after a failed source or sink. Rebuild it from trusted input. An aggregate L2 feed follows the separate [resnapshot protocol](incremental.md).
+
 ## Lifetimes
 
 A [dated session](../crates/core/src/backtest.rs) starts with empty books, fresh order identities and pair tracking. The account and strategy objects survive. An order left in a historical file cannot supply liquidity the next day. Native signals use the current borrowed view. Python batch callbacks receive already sampled observations and cannot trade on later rows in the batch.

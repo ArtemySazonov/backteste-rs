@@ -18,9 +18,13 @@ fn incomplete_or_changed_rows_are_not_written() {
     ];
     for (fields, reason) in cases {
         let mut table = Table::new("quotes", 2);
+        let symbol = InstrumentId("AAA".to_owned());
+        let initial = vec![("value", UInt(0))];
+        let error = table.push(1, 0, None, initial.clone()).unwrap_err();
+        assert!(error.contains("session has not started"));
         table.start_day(root.path(), DATE).unwrap();
-        table.push(1, 0, None, [("value", UInt(0))]).unwrap();
-        let error = table.push(2, 1, None, fields).unwrap_err();
+        table.push(1, 0, Some(&symbol), initial).unwrap();
+        let error = table.push(2, 1, Some(&symbol), fields).unwrap_err();
         assert!(error.contains(reason), "{error}");
         assert!(!table.path.exists());
     }
@@ -78,4 +82,24 @@ fn rotation_preserves_rows_and_never_overwrites_a_part() {
         .unwrap_err()
         .contains("part-00002.parquet"));
     assert_eq!(fs::read(next).unwrap(), b"preserve");
+}
+
+#[test]
+fn an_unsupported_analytics_type_is_rejected_before_opening_a_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut transform = |batch: RecordBatch| {
+        let data = arrow_array::BinaryArray::from(vec![b"data".as_slice()]);
+        let mut fields = batch.schema().fields().to_vec();
+        fields.push(Arc::new(arrow_schema::Field::new("bytes", DataType::Binary, false)));
+        let mut columns = batch.columns().to_vec();
+        columns.push(Arc::new(data));
+        let schema = Arc::new(arrow_schema::Schema::new(fields));
+        RecordBatch::try_new(schema, columns).map_err(error)
+    };
+    let mut table = Table::new("custom", 1);
+    table.start_day(dir.path(), DATE).unwrap();
+    table.transform = Some(&mut transform);
+    let error = table.push(1, 1, None, [("value", UInt(1))]).unwrap_err();
+    assert!(error.contains("unsupported result type for bytes"), "{error}");
+    assert!(!table.path.exists());
 }

@@ -24,6 +24,14 @@ fn source(root: &Path) -> PathBuf {
     path
 }
 
+fn count(source: &mut dyn EventSource) -> Result<u64, String> {
+    let mut total = 0;
+    while source.next_event().map_err(|e| e.0)?.is_some() {
+        total += 1;
+    }
+    Ok(total)
+}
+
 fn instrument() -> InstrumentConfig {
     InstrumentConfig {
         id: InstrumentId("AAA".to_owned()),
@@ -107,6 +115,11 @@ fn inclusive_prefix_can_be_reopened_but_a_different_session_cannot_replace_it() 
     assert_eq!(replay.next_event().unwrap(), None);
     drop(replay);
     let selected = Day::select(std::slice::from_ref(&output), DATE).unwrap();
+    let original = Day::select(&paths, DATE).unwrap();
+    assert_eq!(original.read(None, count).unwrap(), 2);
+    assert_eq!(original.read(Some(CUTOFF), count).unwrap(), 1);
+    assert_eq!(selected.read(None, count).unwrap(), 1);
+    assert_eq!(selected.read(Some(CUTOFF - 1), count).unwrap(), 0);
     let tomorrow = "20240301";
     let day = Day::select(std::slice::from_ref(&output), tomorrow);
     assert!(day.err().unwrap().contains("not found"));
@@ -125,7 +138,7 @@ fn inclusive_prefix_can_be_reopened_but_a_different_session_cannot_replace_it() 
     .unwrap()
     .finish()
     .unwrap();
-    let error = selected.read(None, |_| Ok(())).unwrap_err();
+    let error = selected.read(None, count).unwrap_err();
     assert!(error.contains("date changed after discovery"));
     let mut engine = engine();
     assert!(load_until(&mut engine, &paths, DATE, 86_400_000_000).is_err());
@@ -153,4 +166,32 @@ fn a_bad_prefix_cannot_be_published_as_a_continuing_history() {
     assert!(error.contains("OrderLog20240229.csv"), "{error}");
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     assert_eq!(fs::read_to_string(&paths[0]).unwrap(), "invalid header\n");
+}
+
+#[test]
+fn continuing_replay_and_state_loading_fail_closed_on_late_corruption() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = [source(root.path())];
+    let output = root.path().join("fork.parquet");
+    let history = AlternativeHistory::continuing(
+        &paths, DATE, CUTOFF, &[instrument()], &output, ReplayConfig::default(), 8,
+    )
+    .unwrap();
+    assert_eq!(history.finish().unwrap(), 2);
+
+    let invalid = format!("{LOG}3,AAA,S,100000002,10,0,100,3,,\n");
+    fs::write(&paths[0], invalid).unwrap();
+    let mut engine = engine();
+    let error = load_until(&mut engine, &paths, DATE, CUTOFF + 2000).unwrap_err();
+    assert!(error.contains("Overfill") && error.contains("remaining 2"), "{error}");
+    assert!(engine.snapshot(&instrument().id).is_none());
+    let saved = fs::read(&output).unwrap();
+    let second = root.path().join("corrupt.parquet");
+    let history = AlternativeHistory::continuing(
+        &paths, DATE, CUTOFF, &[instrument()], &second, ReplayConfig::default(), 8,
+    )
+    .unwrap();
+    assert!(history.finish().unwrap_err().contains("Overfill"));
+    assert!(!second.exists());
+    assert_eq!(fs::read(output).unwrap(), saved);
 }

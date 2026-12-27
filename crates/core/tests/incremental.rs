@@ -149,6 +149,8 @@ fn borrow_snapshots_and_sweep_the_same_depth_without_count_queries_or_mutation()
     assert!(book.quotes(Side::Buy).eq(bids));
     assert!(book.quotes(Side::Sell).eq(asks));
     assert!(DepthSignals::from_levels(bids, asks, 0).is_err());
+    assert!(DepthSignals::from_levels(bids.iter().copied(), asks.iter().copied(), 0).is_err());
+    assert!(book.signals(0).is_err());
     assert_eq!(
         DepthSignals::from_levels(bids, [], 2).unwrap().imbalance,
         None

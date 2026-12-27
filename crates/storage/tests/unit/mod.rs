@@ -247,3 +247,35 @@ fn an_execution_before_the_first_session_poisons_the_whole_run() {
     assert!(output.finish(json!({})).is_err());
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn quote_only_orders_export_just_the_request_volume_and_vwap() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("quotes");
+    let mut output = Output::new(&path, 1, None).unwrap();
+    output.quote_only = true;
+    output.start_day("20240201").unwrap();
+    let order = MarketOrder {
+        instrument: InstrumentId("AAA".into()),
+        side: Side::Sell,
+        quantity: 3,
+    };
+    let price = "10.1".parse().unwrap();
+    let report = ExecutionReport {
+        fills: vec![Fill { price, quantity: 2, fee: Decimal::default(), impact: Decimal::default() }],
+        vwap: Some(price),
+        remainder: 1,
+        fees: Decimal::default(),
+        impact_proxy: Decimal::default(),
+    };
+    output.execution(1, 1, &order, None, Ok(&report)).unwrap();
+    output.finish(json!({})).unwrap();
+    let rows = read(&path, "orders", "20240201");
+    assert_eq!(strings(&rows, "side").value(0), "sell");
+    assert_eq!(strings(&rows, "vwap").value(0), "10.1");
+    let volumes = rows.column_by_name("executed_volume").unwrap()
+        .as_any().downcast_ref::<UInt64Array>().unwrap();
+    assert_eq!(volumes.value(0), 2);
+    assert!(rows.column_by_name("fees").is_none());
+    assert!(!path.join("fills").exists());
+}

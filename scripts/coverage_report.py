@@ -79,6 +79,9 @@ def diagnose(functions, sources):
         best, gaps, name = min(summaries)
         if best:
             print("INSTANCE", filename.relative_to(Path.cwd()), *start, name[-44:], *gaps)
+            options = {tuple(g): fn[-55:] for missing, g, fn in summaries if missing < best + 6}
+            for option, symbol in sorted(options.items()):
+                print("ALTERNATE", filename.name, *start, symbol, *option)
 
 def missed_functions(functions, sources):
     # A generic definition can have multiple LLVM instantiations with one span.

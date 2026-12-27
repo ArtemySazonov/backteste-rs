@@ -179,7 +179,10 @@ impl Strategy {
                 };
                 engine.add_strategy(AfterEvents {
                     count: self.after_events,
-                    request: Some(Request { order, limit: *limit }),
+                    request: Some(Request {
+                        order,
+                        limit: *limit,
+                    }),
                 });
             }
             Plan::Imbalance(strategy) => engine.add_strategy(strategy.clone()),
