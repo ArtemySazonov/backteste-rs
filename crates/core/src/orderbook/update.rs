@@ -40,7 +40,10 @@ fn transition(
             if current.is_some() {
                 return Err(BookError::ConflictingAdd);
             }
-            totals.visible = totals.visible.checked_add(event.volume).ok_or(BookError::Overflow)?;
+            totals.visible = totals
+                .visible
+                .checked_add(event.volume)
+                .ok_or(BookError::Overflow)?;
             totals.order_count += 1;
             Some(LiveOrder {
                 price: event.price,
@@ -167,8 +170,17 @@ impl<'a> Batch<'a> {
         validate(self.sequence, instrument, event)?;
         let key = (event.side, event.order_id);
         let price = (event.side, event.price);
-        let prior = edits.orders.get(&key).copied().unwrap_or_else(|| base.orders.get(&key).copied());
-        let totals = edits.levels.get(&price).copied().or_else(|| base.side(event.side).get(event.price)).unwrap_or_default();
+        let prior = edits
+            .orders
+            .get(&key)
+            .copied()
+            .unwrap_or_else(|| base.orders.get(&key).copied());
+        let totals = edits
+            .levels
+            .get(&price)
+            .copied()
+            .or_else(|| base.side(event.side).get(event.price))
+            .unwrap_or_default();
         let (order, level) = transition(event, prior, totals)?;
         if instrument.is_none() {
             edits.binding = Some(event.instrument.clone());

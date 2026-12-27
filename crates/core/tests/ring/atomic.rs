@@ -29,12 +29,21 @@ fn rejection_preserves_the_unbound_book_and_all_preexisting_orders() {
         let reduce = trade(3, &first, 4);
         for (bad, expected) in [
             (trade(4, &first, 2), BookError::Overfill),
-            (add(4, Side::Sell, first.price, u64::MAX), BookError::Overflow),
-            (cancelled(4, &add(10, Side::Sell, price(101), 1)), BookError::UnknownOrder),
+            (
+                add(4, Side::Sell, first.price, u64::MAX),
+                BookError::Overflow,
+            ),
+            (
+                cancelled(4, &add(10, Side::Sell, price(101), 1)),
+                BookError::UnknownOrder,
+            ),
             (trade(3, &first, 1), BookError::Sequence),
         ] {
             let before = book.clone();
-            assert_eq!(book.apply_batch(&[far.clone(), reduce.clone(), bad]), Err(expected));
+            assert_eq!(
+                book.apply_batch(&[far.clone(), reduce.clone(), bad]),
+                Err(expected)
+            );
             compare(&before, &book);
             assert_eq!(book.remaining(first.side, first.order_id), Some(5));
             assert_eq!(book.price(far.side, far.order_id), None);

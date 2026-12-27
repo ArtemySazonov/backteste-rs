@@ -1,4 +1,5 @@
 use super::*;
+mod branch;
 mod coverage;
 mod decimal_invariants;
 fn dec(text: &str) -> Decimal {

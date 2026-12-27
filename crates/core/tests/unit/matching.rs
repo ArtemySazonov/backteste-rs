@@ -240,3 +240,83 @@ fn stopped_sink_invalidates_matcher() {
         .submit(&cmd, &mut |_| panic!("unexpected row"))
         .is_err());
 }
+
+#[test]
+fn sink_failure_at_each_row_preserves_both_queues_and_market_state() {
+    for backend in [
+        OrderBookBackend::Tree,
+        OrderBookBackend::Ring {
+            capacity: 1,
+            price_scale: 0,
+        },
+    ] {
+        // Add, two maker/taker pairs, then the unfilled market cancellation.
+        for fail_at in 1..=6 {
+            let mut matcher = Matcher::with_backend(backend).unwrap();
+            matcher.ingest(&add(1, Side::Sell, 7, 101, 2)).unwrap();
+            matcher.ingest(&add(2, Side::Sell, 8, 100, 1)).unwrap();
+            let original = matcher.book.clone();
+            let arrivals = matcher.arrival.clone();
+            let queues = matcher.queues.clone();
+            let clock = matcher.micros;
+            let cmd = command(Side::Buy, 1, CommandAction::Market { quantity: 5 });
+            let mut calls = 0;
+            let error = matcher
+                .submit(&cmd, &mut |_| {
+                    calls += 1;
+                    if calls == fail_at {
+                        return Err("output lost".into());
+                    }
+                    Ok(())
+                })
+                .unwrap_err();
+            assert_eq!(error, "output lost");
+            assert_eq!(calls, fail_at);
+            assert_eq!(matcher.book.sequence(), original.sequence());
+            assert!(matcher.book.levels(Side::Sell).eq(original.levels(Side::Sell)));
+            assert_eq!(matcher.book.order_count(), 2);
+            assert_eq!(matcher.book.remaining(Side::Sell, OrderId(7)), Some(2));
+            assert_eq!(matcher.book.remaining(Side::Sell, OrderId(8)), Some(1));
+            assert_eq!(matcher.book.remaining(Side::Buy, OrderId(1)), None);
+            assert_eq!(matcher.arrival, arrivals);
+            assert_eq!(matcher.queues, queues);
+            assert_eq!((matcher.last_trade, matcher.micros), (0, clock));
+            assert!(matcher.ingest(&add(3, Side::Sell, 9, 100, 1)).is_err());
+            assert!(matcher.submit(&cmd, &mut |_| Ok(())).is_err());
+        }
+    }
+}
+
+#[test]
+fn exhaustion_reserves_the_full_match_before_any_output() {
+    for (prior, quantity) in [(u64::MAX, 1), (u64::MAX - 2, 1), (u64::MAX - 3, 2)] {
+        let mut matcher = Matcher::default();
+        matcher.ingest(&add(prior, Side::Sell, 7, 101, 1)).unwrap();
+        let cmd = command(Side::Buy, 2, CommandAction::Market { quantity });
+        let error = matcher
+            .submit(&cmd, &mut |_| panic!("unexpected output"))
+            .unwrap_err();
+        assert_eq!(error, "matching sequence overflow");
+        assert_eq!(matcher.book.remaining(Side::Sell, OrderId(7)), Some(1));
+        assert_eq!(matcher.book.sequence(), EventSeq(prior));
+    }
+}
+
+#[test]
+fn bad_prefix_time_or_duplicate_add_never_changes_priority() {
+    let mut matcher = Matcher::default();
+    let first = add(1, Side::Sell, 5, 101, 1);
+    matcher.ingest(&first).unwrap();
+    let mut invalid = add(2, Side::Sell, 2, 101, 1);
+    invalid.timestamp.micros_since_midnight -= 1;
+    assert!(matcher.ingest(&invalid).is_err());
+    assert!(matcher.ingest(&first).is_err());
+    matcher.ingest(&add(2, Side::Sell, 2, 101, 1)).unwrap();
+    let rows = submit(
+        &mut matcher,
+        command(Side::Buy, 9, CommandAction::Market { quantity: 1 }),
+    );
+    assert_eq!(rows[1].order_id, first.order_id);
+    assert_eq!(matcher.book.remaining(Side::Sell, OrderId(2)), Some(1));
+    assert!(matcher.ingest(&add(3, Side::Sell, 3, 101, 1)).is_err());
+}

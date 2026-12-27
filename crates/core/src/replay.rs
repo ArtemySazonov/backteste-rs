@@ -39,11 +39,17 @@ impl Replay {
 
     /// The branch uses dense output numbering. The unmodified source must
     /// resume after the last physical sequence, including any skipped rows.
-    pub(crate) fn fork_source(&self, physical: EventSeq) -> Self {
-        Self {
-            sequence: Some(physical),
-            ..self.clone()
-        }
+    pub(crate) fn into_source(mut self, physical: EventSeq) -> Self {
+        self.sequence = Some(physical);
+        self
+    }
+
+    pub(crate) fn live_order_count(&self) -> usize {
+        self.live_orders
+    }
+
+    pub(crate) fn completed_trade_count(&self) -> usize {
+        self.completed.len()
     }
 
     pub fn describe_error(&self, event: &OrderEvent, cause: RunError) -> String {

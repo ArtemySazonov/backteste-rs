@@ -14,10 +14,11 @@ struct Original {
 }
 
 /// Only publishes the historical state after all trade pairs at the cutoff close.
-/// The matcher tracks FIFO priority. Replay independently validates the exact
-/// global sequence being written, including price, quantity and resource limits.
+/// Each matcher owns its committed book and FIFO priority. The branch
+/// reserves aggregate capacity and assigns one dense sequence across symbols.
 pub struct HistoryBranch {
-    ledger: Replay,
+    live_orders: usize,
+    completed_trades: usize,
     matchers: HashMap<InstrumentId, Matcher>,
     config: ReplayConfig,
     max_live_orders: usize,
@@ -132,13 +133,16 @@ impl HistoryBranch {
             sequence = event.sequence.0;
         }
         ledger.check_pairs("cutoff splits a trade pair")?;
+        let live_orders = ledger.live_order_count();
+        let completed_trades = ledger.completed_trade_count();
         let original = continuing.then(|| Original {
-            ledger: ledger.fork_source(physical),
+            ledger: ledger.into_source(physical),
             replaced: HashSet::new(),
             skipped_cancels: 0,
         });
         Ok(Self {
-            ledger,
+            live_orders,
+            completed_trades,
             matchers,
             config,
             max_live_orders,
@@ -168,7 +172,7 @@ impl HistoryBranch {
     }
 
     pub fn check_ready(&self) -> Result<(), String> {
-        if self.failed || !self.ledger.ready() {
+        if self.failed {
             return Err("history branch unavailable".into());
         }
         Ok(())
@@ -176,9 +180,9 @@ impl HistoryBranch {
 
     pub fn book(&self, id: &InstrumentId) -> Result<&Book, String> {
         self.check_ready()?;
-        self.ledger
-            .books
+        self.matchers
             .get(id)
+            .map(Matcher::book)
             .ok_or_else(|| format!("unknown instrument {}", id.0))
     }
 
@@ -194,16 +198,14 @@ impl HistoryBranch {
         if command.micros < self.clock {
             return Err("command time precedes cutoff or previous command".into());
         }
+        if self.original.is_some() && command.micros != self.clock {
+            return Err("advance the source through the command time first".into());
+        }
+        self.execute(command, emit)?;
         if let Some(original) = &mut self.original {
-            if command.micros != self.clock {
-                return Err("advance the source through the command time first".into());
-            }
             if !matches!(command.action, CommandAction::Cancel)
-                && original
-                    .ledger
-                    .books
-                    .get(&command.instrument)
-                    .and_then(|b| b.remaining(command.side, command.order_id))
+                && original.ledger.books[&command.instrument]
+                    .remaining(command.side, command.order_id)
                     .is_some()
             {
                 original.replaced.insert((
@@ -213,7 +215,6 @@ impl HistoryBranch {
                 ));
             }
         }
-        self.execute(command, emit)?;
         self.clock = command.micros;
         self.failed = false;
         Ok(())
@@ -289,7 +290,8 @@ impl HistoryBranch {
             },
             OrderAction::Cancel => {
                 if replaced
-                    || self.ledger.books[&event.instrument]
+                    || self.matchers[&event.instrument]
+                        .book()
                         .remaining(side, id)
                         .is_none()
                 {
@@ -312,25 +314,22 @@ impl HistoryBranch {
     fn execute(
         &mut self,
         command: &Command,
-        mut emit: impl FnMut(&OrderEvent) -> Result<(), String>,
+        emit: impl FnMut(&OrderEvent) -> Result<(), String>,
     ) -> Result<(), String> {
         let matcher = self
             .matchers
             .get_mut(&command.instrument)
             .ok_or_else(|| format!("unknown instrument {}", command.instrument.0))?;
-        matcher.submit(command, &mut |mut event| {
-            event.sequence = EventSeq(
-                self.sequence
-                    .checked_add(1)
-                    .ok_or("history sequence overflow")?,
-            );
-            self.ledger
-                .apply(&event, &self.config, self.max_live_orders)
-                .map_err(|e| self.ledger.describe_error(&event, e))?;
-            emit(&event)?;
-            self.sequence = event.sequence.0;
-            Ok(())
-        })?;
-        self.ledger.check_pairs("generated incomplete trade")
+        let limits = matching::Limits {
+            sequence: EventSeq(self.sequence),
+            allow_add: self.live_orders < self.max_live_orders,
+            remaining_trades: self.config.completed_trade_pair_limit - self.completed_trades,
+        };
+        let before = matcher.book().order_count();
+        let trades = matcher.submit_at(command, limits, emit)?;
+        self.live_orders = self.live_orders - before + matcher.book().order_count();
+        self.completed_trades += trades;
+        self.sequence = matcher.book().sequence().0;
+        Ok(())
     }
 }
