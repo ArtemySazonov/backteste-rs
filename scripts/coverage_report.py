@@ -1,4 +1,4 @@
-"""Combine Rust test and Python extension profiles for the production crates."""
+"""Measure production code in the Rust tests and installed PyO3 extension."""
 
 import argparse
 import importlib.util
@@ -32,78 +32,44 @@ def objects(build):
 def export(run, report, sources):
     tools = tool_directory()
     merged = run / "tests.profdata"
-    subprocess.run(
-        [tools / "llvm-profdata", "merge", *run.glob("test-*.profraw"), "-o", merged],
-        check=True,
-    )
+    profiles = sorted(run.glob("test-*.profraw"))
+    if not profiles:
+        raise SystemExit("No test profiles were written")
+    # Keep zero counters. Sparse merging can drop a variant of the PyO3
+    # entry point shared by the test executable and the installed module.
+    subprocess.run([tools / "llvm-profdata", "merge", *profiles, "-o", merged], check=True)
     extension, *tests = objects(run / "binaries.jsonl")
     args = [extension, "-instr-profile", merged]
     for binary in tests:
         args.extend(["-object", binary])
     args.extend(["-sources", *sorted(sources)])
     llvm = tools / "llvm-cov"
-    check = subprocess.run(
-        [llvm, "report", "-dump", *args], stderr=subprocess.PIPE, text=True, check=True
+    result = subprocess.run(
+        [llvm, "report", *args], stderr=subprocess.PIPE, text=True, check=True
     )
-    for message in check.stderr.splitlines():
-        if "mismatch" in message.lower():
-            print("PROFILE", message)
+    if result.stderr:
+        print(result.stderr, end="")
+    if "mismatched data" in result.stderr:
+        raise SystemExit("Coverage profile does not match the compiled objects")
+
     lcov = report / "workspace.lcov"
     with lcov.open("w") as stream:
         subprocess.run([llvm, "export", "-format=lcov", *args], stdout=stream, check=True)
-    raw = subprocess.check_output([llvm, "export", *args])
+    raw = subprocess.check_output([llvm, "export", "-summary-only", *args])
     data = json.loads(raw)["data"][0]
-    missed_functions(data["functions"], sources)
-    for entry in data["files"]:
-        if entry["summary"]["lines"]["covered"] != entry["summary"]["lines"]["count"]:
-            print("SOURCE", entry["filename"], entry["summary"]["lines"])
-    diagnose(data["functions"], sources)
-    summary = {
-        "totals": data["totals"],
-        "files": {entry["filename"]: entry["summary"] for entry in data["files"]},
-    }
-    (report / "summary.json").write_text(json.dumps(summary, indent=2))
-    return lcov, data["totals"]
-
-
-def diagnose(functions, sources):
-    groups = defaultdict(list)
-    for f in functions:
-        filename = Path(f["filenames"][0])
-        if filename not in sources:
-            continue
-        start = tuple(f["regions"][0][:2])
-        lines = defaultdict(int)
-        for begin, col, end, stop, hits, idx, expansion, kind in f["regions"]:
-            if kind == 0:
-                for n in range(begin, end + 1):
-                    lines[n] = max(lines[n], hits)
-        gaps = [n for n, val in sorted(lines.items()) if not val]
-        groups[filename, start].append((len(gaps), gaps, f["name"]))
-    for (filename, start), summaries in sorted(groups.items()):
-        best, gaps, name = min(summaries)
-        if best:
-            print("INSTANCE", filename.relative_to(Path.cwd()), *start, name[-44:], *gaps)
-            options = {tuple(g): fn[-55:] for missing, g, fn in summaries if missing < best + 6}
-            for option, symbol in sorted(options.items()):
-                print("ALTERNATE", filename.name, *start, symbol, *option)
-
-def missed_functions(functions, sources):
-    # A generic definition can have multiple LLVM instantiations with one span.
-    calls = defaultdict(int)
-    symbols = {}
-    for function in functions:
-        start, column, end, _, _, file_id, *_ = function["regions"][0]
-        path = Path(function["filenames"][file_id]).resolve()
-        if path in sources:
-            key = path, start, column, end
-            calls[key] += function["count"]
-            symbols[key] = function["name"]
-    for (path, start, column, end), hits in sorted(calls.items()):
-        if not hits:
-            print("UNCALLED", path.relative_to(Path.cwd()), start, column, end)
-            if path.name in ("history.rs", "strategy.rs", "reports.rs"):
-                print("SYMBOL", symbols[path, start, column, end][-180:])
+    subprocess.run(
+        [
+            llvm,
+            "show",
+            "-format=html",
+            "-show-line-counts-or-regions",
+            "-output-dir",
+            report / "html",
+            *args,
+        ],
+        check=True,
+    )
+    return data, lcov
 
 
 def lines_by_file(lcov):
@@ -117,22 +83,14 @@ def lines_by_file(lcov):
     return counts
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run", type=Path)
-    parser.add_argument("report", type=Path)
-    parser.add_argument("--check", action="store_true", help="fail on any uncovered line")
-    args = parser.parse_args()
-    sources = set(Path.cwd().glob("crates/*/src/**/*.rs"))
-    if not sources:
-        raise SystemExit("No production source files found")
-    lcov, totals = export(args.run, args.report, sources)
-    counts = lines_by_file(lcov)
-    missing = sources.difference(counts)
+def summarize(data, counts, sources):
+    files = {Path(item["filename"]).resolve(): item["summary"] for item in data["files"]}
+    missing = sources.difference(files.keys() & counts.keys())
     if missing:
         raise SystemExit(f"No coverage data for {sorted(missing)}")
-
-    missed = total = 0
+    if set(files) != sources:
+        raise SystemExit("Unexpected files in the production coverage report")
+    total = missed = 0
     for path in sorted(sources):
         lines = counts[path]
         gaps = sorted(number for number, hits in lines.items() if not hits)
@@ -140,13 +98,40 @@ def main():
         missed += len(gaps)
         if gaps:
             print("UNCOVERED", path.relative_to(Path.cwd()), *gaps)
-    print(f"Distinct source lines (LCOV): {total - missed}/{total}")
+    return {
+        "source_lines": {"count": total, "covered": total - missed},
+        "totals": data["totals"],
+        "files": {str(path.relative_to(Path.cwd())): value for path, value in files.items()},
+    }
+
+
+def check_summary(summary):
+    totals = summary["totals"]
+    for name in ("source_lines", "lines", "functions"):
+        metric = summary["source_lines"] if name == "source_lines" else totals[name]
+        if not metric["count"] or metric["count"] != metric["covered"]:
+            raise SystemExit(f"Production coverage for {name} is below 100%")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--check", action="store_true", help="require all lines and functions")
+    args = parser.parse_args()
+    sources = set(Path.cwd().glob("crates/*/src/**/*.rs"))
+    if not sources:
+        raise SystemExit("No production source files found")
+    data, lcov = export(args.run, args.report, sources)
+    summary = summarize(data, lines_by_file(lcov), sources)
+    (args.report / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    lines = summary["source_lines"]
+    print(f"Distinct source lines (LCOV): {lines['covered']}/{lines['count']}")
     for name in ("lines", "functions", "regions"):
-        metric = totals[name]
+        metric = summary["totals"][name]
         print(f"LLVM {name}: {metric['covered']}/{metric['count']} ({metric['percent']:.4f}%)")
-    lines = totals["lines"]
-    if args.check and (missed or lines["covered"] != lines["count"]):
-        raise SystemExit("Production line coverage is below 100%")
+    if args.check:
+        check_summary(summary)
 
 
 if __name__ == "__main__":
