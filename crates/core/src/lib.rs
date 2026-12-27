@@ -7,6 +7,8 @@ pub mod backtest;
 pub use accounting::*;
 mod contracts;
 pub use contracts::*;
+mod dates;
+pub use dates::{date_from_ymd, parse_session_date};
 mod clock;
 pub use clock::*;
 mod incremental;

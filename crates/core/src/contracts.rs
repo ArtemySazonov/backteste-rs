@@ -1,22 +1,12 @@
 //! Exact quote conventions and immutable, versioned instrument definitions.
 //! Actual exchange and settlement calendars belong to the venue adapter.
-use crate::Decimal;
-use chrono::NaiveDate;
+use crate::{date_from_ymd, Decimal};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub(crate) fn currency(code: &str) -> Result<(), String> {
     if code.len() != 3 || !code.bytes().all(|c| c.is_ascii_uppercase()) {
         return Err(format!("invalid currency {code:?}"));
-    }
-    Ok(())
-}
-
-pub(crate) fn date(value: u32) -> Result<(), String> {
-    if !(10_000_000..=99_999_999).contains(&value)
-        || NaiveDate::parse_from_str(&value.to_string(), "%Y%m%d").is_err()
-    {
-        return Err(format!("invalid YYYYMMDD date {value}"));
     }
     Ok(())
 }
@@ -193,7 +183,7 @@ pub struct ContractSchedule {
 
 impl ContractSchedule {
     pub fn insert(&mut self, effective: u32, terms: InstrumentTerms) -> Result<(), String> {
-        date(effective)?;
+        date_from_ymd(effective)?;
         terms.validate()?;
         let timeline = self.versions.entry(terms.id.clone()).or_default();
         if let Some((&previous, prior)) = timeline.last_key_value() {
@@ -206,7 +196,7 @@ impl ContractSchedule {
     }
 
     pub fn at(&self, id: &str, session_date: u32) -> Result<&InstrumentTerms, String> {
-        date(session_date)?;
+        date_from_ymd(session_date)?;
         self.versions
             .get(id)
             .and_then(|versions| versions.range(..=session_date).next_back())

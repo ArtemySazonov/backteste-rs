@@ -123,7 +123,7 @@ impl Transaction {
     }
 
     fn settle(&mut self, through: u32) -> Result<(), String> {
-        date(through)?;
+        date_from_ymd(through)?;
         if through < self.state.through {
             return Err("decreasing settlement date".into());
         }
@@ -248,7 +248,7 @@ impl Transaction {
     }
 
     fn close(&mut self, id: &str, price: Decimal, due: u32) -> Result<(), String> {
-        date(due)?;
+        date_from_ymd(due)?;
         let p = self.active(id)?;
         let terms = p.terms.clone();
         let quantity = p.quantity;

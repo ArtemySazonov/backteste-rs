@@ -3,8 +3,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use backteste_rs_core::EventSource;
-use chrono::NaiveDate;
+use backteste_rs_core::{parse_session_date, EventSource};
 use zip::{CompressionMethod, ZipArchive};
 
 use super::MoexEventSource;
@@ -24,14 +23,7 @@ pub struct Session {
 }
 
 pub fn validate_date(date: &str) -> Result<(), String> {
-    if date.len() != 8
-        || !date.bytes().all(|b| b.is_ascii_digit())
-        || date.starts_with("0000")
-        || NaiveDate::parse_from_str(date, "%Y%m%d").is_err()
-    {
-        return Err(format!("invalid YYYYMMDD session date: {date}"));
-    }
-    Ok(())
+    parse_session_date(date).map(|_| ())
 }
 
 fn date_from_name(path: &Path) -> Result<String, String> {

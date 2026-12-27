@@ -1,8 +1,8 @@
 //! One account or clearing pool. An atomic, idempotent journal is the source of
 //! truth. Trade-date positions include pending deliveries. Risk authorization
 //! happens outside this module, before dispatch, never by dropping a real fill.
-use crate::contracts::{currency, date};
-use crate::{Decimal, InstrumentTerms, OptionKind, Product, Side};
+use crate::contracts::currency;
+use crate::{date_from_ymd, Decimal, InstrumentTerms, OptionKind, Product, Side};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
@@ -400,7 +400,7 @@ impl Transaction {
 
     fn cash(&mut self, code: &str, amount: Decimal, due: Option<u32>) -> Result<Account, String> {
         if let Some(day) = due {
-            date(day)?;
+            date_from_ymd(day)?;
             if day > self.state.through {
                 if amount != ZERO {
                     self.wallet(code)?

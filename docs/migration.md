@@ -2,6 +2,8 @@
 
 The default book remains the tree. Rust callers constructing an `Observation` directly must supply `updated` and `session`. Existing native strategies inherit a no-op `on_execution` method. The new [TWAP example](blocks.md) is opt-in. The Python entry points remain compatible.
 
+The Rust helpers `date_from_ymd` and `parse_session_date` return a `time::Date`. The first accepts numeric eight-digit ledger keys. The second requires exactly eight ASCII digits and preserves support for leading zeroes in four-digit years. Both use the Gregorian calendar. A valid date alone gives no information about trading hours or settlement.
+
 ## Moving from plain replay to archives
 
 Existing `Strategy("once_after_events", ...)`, `BacktestConfig`, `BacktestEngine.run(path)` and `submit_market_order` calls still work. Plain replay accepts arbitrary filenames, requires all symbols to be configured and returns in-memory executions and rejection tuples (event count, symbol, reason). Use `submit_ioc_limit(order, limit_price)` to cap a direct order and `snapshot(symbol, depth)` to inspect historical levels.

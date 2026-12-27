@@ -30,6 +30,7 @@ Run [the snapshot example](../crates/core/examples/twap.rs) with `cargo run --lo
 
 | Block | Contract |
 | --- | --- |
+| `date_from_ymd` and `parse_session_date` | Validate a numeric ledger key or a fixed-width YYYYMMDD label without consulting the host clock. |
 | `Observation` | Borrows all books and the pre-decision portfolio. `updated` identifies the row releasing the observation and `session` counts input sessions from one. |
 | `NativeStrategy::decide` | Returns at most one market or IOC request. All strategies decide before the first paper execution. |
 | `NativeStrategy::on_execution` | Receives its own request and a borrowed fill report or error in registration order. Never called for manual orders. |
