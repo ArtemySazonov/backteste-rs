@@ -1,0 +1,159 @@
+//! Reconcile trade legs in source order. No observer can see a partially
+//! reconciled book, even when another instrument trades between the legs.
+use crate::*;
+use std::collections::HashSet;
+
+type TradeKey = (InstrumentId, TradeId);
+
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Replay {
+    pub books: HashMap<InstrumentId, Book>,
+    pending: HashMap<TradeKey, (Side, u64, Decimal)>,
+    completed: HashSet<TradeKey>,
+    sequence: Option<EventSeq>,
+    pub micros: u64,
+    live_orders: usize,
+}
+
+impl Replay {
+    pub fn new(
+        instruments: &[InstrumentConfig],
+        backend: OrderBookBackend,
+    ) -> Result<Self, ConfigError> {
+        backend.validate(instruments.len())?;
+        let mut replay = Self::default();
+        for i in instruments {
+            if i.id.0.trim().is_empty()
+                || i.price_scale > MAX_DECIMAL_SCALE
+                || i.quantity_scale > MAX_DECIMAL_SCALE
+                || replay
+                    .books
+                    .insert(i.id.clone(), Book::with_backend(backend)?)
+                    .is_some()
+            {
+                return Err(ConfigError("invalid or duplicate instrument".into()));
+            }
+        }
+        Ok(replay)
+    }
+
+    /// The branch uses dense output numbering. The unmodified source must
+    /// resume after the last physical sequence, including any skipped rows.
+    pub(crate) fn fork_source(&self, physical: EventSeq) -> Self {
+        Self {
+            sequence: Some(physical),
+            ..self.clone()
+        }
+    }
+
+    pub fn describe_error(&self, event: &OrderEvent, cause: RunError) -> String {
+        let remaining = self
+            .books
+            .get(&event.instrument)
+            .and_then(|b| b.remaining(event.side, event.order_id));
+        let show = |n: Option<u64>| n.map_or_else(|| "none".into(), |x| x.to_string());
+        format!(
+            "{cause:?}, sequence {}, instrument {}, {:?} order {}, trade {}, reported {}, remaining {}",
+            event.sequence.0,event.instrument.0,event.side,event.order_id.0,
+            show(event.trade_id.map(|t|t.0)),event.volume,show(remaining)
+        )
+    }
+
+    pub fn ready(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    pub fn finish(&self) -> Result<(), RunError> {
+        if self.ready() {
+            Ok(())
+        } else {
+            Err(RunError::UnmatchedTrade(self.pending.len()))
+        }
+    }
+
+    /// Include a deterministic example when a file or cutoff splits a pair.
+    pub fn check_pairs(&self, context: &str) -> Result<(), String> {
+        let Err(error) = self.finish() else {
+            return Ok(());
+        };
+        let mut message = format!("{context}: {error:?}");
+        if let Some(((instrument, id), (side, volume, price))) = self
+            .pending
+            .iter()
+            .min_by_key(|((symbol, trade), _)| (&symbol.0, trade.0))
+        {
+            message.push_str(&format!(
+                ", instrument {}, trade {}, {side:?} volume {volume} at {price}",
+                instrument.0, id.0
+            ));
+        }
+        Err(message)
+    }
+
+    /// The caller poisons the run on error. Each leg updates its own historical
+    /// order immediately so interleaved updates use the right remaining size.
+    pub fn apply(
+        &mut self,
+        event: &OrderEvent,
+        cfg: &ReplayConfig,
+        max_live_orders: usize,
+    ) -> Result<bool, RunError> {
+        if self.sequence.is_some_and(|s| event.sequence <= s) {
+            return Err(RunError::Book(BookError::Sequence));
+        }
+        if event.timestamp.micros_since_midnight < self.micros
+            || event.timestamp.micros_since_midnight >= 86_400_000_000
+        {
+            return Err(RunError::Timestamp);
+        }
+        let book = self
+            .books
+            .get_mut(&event.instrument)
+            .ok_or(RunError::Book(BookError::InvalidEvent))?;
+        let previous_count = book.order_count();
+        if event.action == OrderAction::Add && self.live_orders >= max_live_orders {
+            return Err(RunError::Book(BookError::LiveOrderLimit));
+        }
+        let mut completed = false;
+        if event.action == OrderAction::Trade {
+            let key = (
+                event.instrument.clone(),
+                event.trade_id.ok_or(RunError::InvalidTrade)?,
+            );
+            let trade_price = event
+                .trade_price
+                .filter(|p| p.coefficient() > 0)
+                .ok_or(RunError::InvalidTrade)?;
+            if let Some(&(side, qty, price)) = self.pending.get(&key) {
+                if side == event.side || event.volume != qty || trade_price != price {
+                    return Err(RunError::InvalidTrade);
+                }
+
+                book.apply(event).map_err(RunError::Book)?;
+                self.pending.remove(&key);
+                self.completed.insert(key);
+                completed = true;
+            } else {
+                if self.completed.contains(&key) {
+                    return Err(RunError::InvalidTrade);
+                }
+                // Reserve a completion slot before touching the first order.
+                if self.completed.len() + self.pending.len() >= cfg.completed_trade_pair_limit {
+                    return Err(RunError::SeenTradeLimit);
+                }
+                if self.pending.len() >= cfg.pending_trade_pair_limit {
+                    return Err(RunError::Book(BookError::PendingLimit));
+                }
+                book.apply(event).map_err(RunError::Book)?;
+                self.pending
+                    .insert(key, (event.side, event.volume, trade_price));
+            }
+        } else {
+            book.apply(event).map_err(RunError::Book)?;
+        }
+        self.live_orders = self.live_orders - previous_count + book.order_count();
+        self.sequence = Some(event.sequence);
+        self.micros = event.timestamp.micros_since_midnight;
+        Ok(completed)
+    }
+}

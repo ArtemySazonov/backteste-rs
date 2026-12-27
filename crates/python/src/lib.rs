@@ -1,336 +1,310 @@
-use std::str::FromStr;
-use std::sync::Mutex;
+//! Thin PyO3 layer. Python only enters the analysis path for explicit batch transforms.
+mod config;
+mod history;
+mod reports;
+mod strategy;
+use strategy::Strategy;
 
-use backteste_rs_core::{
-    BacktestConfig, BacktestEngine, Decimal, ExecutionReport, FeeSchedule, ImpactModel,
-    InstrumentConfig, InstrumentId, MarketOrder, ObservationBoundary, ReplayConfig, RunReport,
-    Side, StrategySpec,
-};
+use arrow_array::RecordBatch;
+use arrow_pyarrow::{FromPyArrow, ToPyArrow};
+use backteste_rs_core::*;
 use backteste_rs_moex::MoexEventSource;
+use backteste_rs_storage::pipeline::{self, ArchiveJob};
+use backteste_rs_storage::{history::HistoryReader, session};
+use config::*;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use reports::*;
+use std::path::PathBuf;
+use std::sync::Mutex;
 
-fn decimal(value: &str) -> PyResult<Decimal> {
-    Decimal::from_str(value)
-        .map_err(|error| PyValueError::new_err(format!("invalid decimal: {error:?}")))
+fn invalid(s: impl Into<String>) -> PyErr {
+    PyValueError::new_err(s.into())
 }
-
+fn runtime(s: impl Into<String>) -> PyErr {
+    PyRuntimeError::new_err(s.into())
+}
+fn decimal(value: &str) -> PyResult<Decimal> {
+    value
+        .parse()
+        .map_err(|e| invalid(format!("invalid decimal: {e:?}")))
+}
+fn positive_price(value: &str) -> PyResult<Decimal> {
+    let d = decimal(value)?;
+    if d.coefficient() <= 0 {
+        return Err(invalid("limit_price must be positive"));
+    }
+    Ok(d)
+}
 fn side(value: &str) -> PyResult<Side> {
     match value {
         "buy" => Ok(Side::Buy),
         "sell" => Ok(Side::Sell),
-        _ => Err(PyValueError::new_err("side must be 'buy' or 'sell'")),
+        _ => Err(invalid("side must be 'buy' or 'sell'")),
     }
 }
 
-#[pyclass(from_py_object, frozen)]
-#[derive(Clone)]
-struct Strategy {
-    #[pyo3(get)]
-    kind: String,
-    #[pyo3(get)]
-    after_events: u64,
-    #[pyo3(get)]
+#[pyclass(name = "MarketOrder", get_all, frozen)]
+struct MarketOrderPy {
     instrument: String,
-    #[pyo3(get)]
     side: String,
-    #[pyo3(get)]
     quantity: u64,
 }
-
 #[pymethods]
-impl Strategy {
+impl MarketOrderPy {
     #[new]
-    fn new(
-        kind: String,
-        after_events: u64,
-        instrument: String,
-        side: String,
-        quantity: u64,
-    ) -> PyResult<Self> {
-        side_from_str(&side)?;
-        if kind != "once_after_events" || quantity == 0 || after_events == 0 {
-            return Err(PyValueError::new_err(
-                "unsupported strategy or invalid threshold/quantity",
-            ));
+    fn new(instrument: String, side: String, quantity: u64) -> PyResult<Self> {
+        self::side(&side)?;
+        if quantity == 0 {
+            return Err(invalid("quantity must be positive"));
         }
         Ok(Self {
-            kind,
-            after_events,
             instrument,
             side,
             quantity,
         })
     }
 }
-
-fn side_from_str(value: &str) -> PyResult<Side> {
-    side(value)
-}
-
-#[pyclass(name = "BacktestConfig")]
-struct BacktestConfigPy {
-    instruments: Vec<(String, u32, u32)>,
-    starting_cash_rub: String,
-    fee_rate: String,
-    impact_per_unit: String,
-    pending_trade_pair_limit: usize,
-    completed_trade_pair_limit: usize,
-    max_execution_reports: usize,
-    max_position: u64,
-    observation: String,
-    strategies: Vec<Strategy>,
-}
-
-#[pymethods]
-impl BacktestConfigPy {
-    #[new]
-    #[pyo3(signature = (instruments, starting_cash_rub, fee_rate="0", impact_per_unit="0", pending_trade_pair_limit=100000, max_execution_reports=1000000, max_position=1000000000, observation="completed_trade_pair", strategies=Vec::new(), completed_trade_pair_limit=1000000))]
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        instruments: Vec<(String, u32, u32)>,
-        starting_cash_rub: String,
-        fee_rate: &str,
-        impact_per_unit: &str,
-        pending_trade_pair_limit: usize,
-        max_execution_reports: usize,
-        max_position: u64,
-        observation: &str,
-        strategies: Vec<Strategy>,
-        completed_trade_pair_limit: usize,
-    ) -> PyResult<Self> {
-        if instruments.is_empty()
-            || pending_trade_pair_limit == 0
-            || completed_trade_pair_limit == 0
-            || max_execution_reports == 0
-            || max_position == 0
-        {
-            return Err(PyValueError::new_err(
-                "instruments and all caps must be positive",
-            ));
-        }
-        let mut names = std::collections::HashSet::new();
-        for (name, price_scale, quantity_scale) in &instruments {
-            if name.is_empty() || *price_scale > 38 || *quantity_scale > 38 || !names.insert(name) {
-                return Err(PyValueError::new_err(
-                    "instrument names must be unique; scales must be at most 38",
-                ));
-            }
-        }
-        if observation != "each_record" && observation != "completed_trade_pair" {
-            return Err(PyValueError::new_err(
-                "observation must be 'each_record' or 'completed_trade_pair'",
-            ));
-        }
-        decimal(&starting_cash_rub)?;
-        decimal(fee_rate)?;
-        decimal(impact_per_unit)?;
-        for strategy in &strategies {
-            if !names.contains(&strategy.instrument) {
-                return Err(PyValueError::new_err(
-                    "strategy instrument is not configured",
-                ));
-            }
-        }
-        Ok(Self {
-            instruments,
-            starting_cash_rub,
-            fee_rate: fee_rate.into(),
-            impact_per_unit: impact_per_unit.into(),
-            pending_trade_pair_limit,
-            completed_trade_pair_limit,
-            max_execution_reports,
-            max_position,
-            observation: observation.into(),
-            strategies,
-        })
-    }
-}
-
-impl BacktestConfigPy {
-    fn build(&self) -> PyResult<BacktestConfig> {
-        let strategies = self
-            .strategies
-            .iter()
-            .map(|s| StrategySpec {
-                kind: s.kind.clone(),
-                after_events: s.after_events,
-                instrument: InstrumentId(s.instrument.clone()),
-                side: side(&s.side).expect("validated side"),
-                quantity: s.quantity,
-            })
-            .collect();
-        Ok(BacktestConfig {
-            instruments: self
-                .instruments
-                .iter()
-                .map(|(id, price_scale, quantity_scale)| InstrumentConfig {
-                    id: InstrumentId(id.clone()),
-                    price_scale: *price_scale,
-                    quantity_scale: *quantity_scale,
-                })
-                .collect(),
-            starting_cash_rub: decimal(&self.starting_cash_rub)?,
-            replay: ReplayConfig {
-                pending_trade_pair_limit: self.pending_trade_pair_limit,
-                completed_trade_pair_limit: self.completed_trade_pair_limit,
-                max_execution_reports: self.max_execution_reports,
-                max_position: self.max_position,
-                observation: if self.observation == "each_record" {
-                    ObservationBoundary::EachRecord
-                } else {
-                    ObservationBoundary::CompletedTradePair
-                },
-                fee_schedule: FeeSchedule {
-                    rate: decimal(&self.fee_rate)?,
-                },
-                impact: ImpactModel {
-                    per_unit: decimal(&self.impact_per_unit)?,
-                },
-            },
-            strategies,
-        })
-    }
-}
-
-#[pyclass(name = "MarketOrder")]
-struct MarketOrderPy {
-    instrument: String,
-    side: String,
-    quantity: u64,
-}
-
-#[pymethods]
 impl MarketOrderPy {
-    #[new]
-    fn new(instrument: String, side: &str, quantity: u64) -> PyResult<Self> {
-        side_from_str(side)?;
-        if quantity == 0 {
-            return Err(PyValueError::new_err("quantity must be positive"));
-        }
-        Ok(Self {
-            instrument,
-            side: side.into(),
-            quantity,
+    fn build(&self) -> PyResult<MarketOrder> {
+        Ok(MarketOrder {
+            instrument: InstrumentId(self.instrument.clone()),
+            side: side(&self.side)?,
+            quantity: self.quantity,
         })
     }
 }
 
-#[pyclass(name = "Fill", skip_from_py_object)]
-#[derive(Clone)]
-struct FillPy {
-    #[pyo3(get)]
-    price: String,
-    #[pyo3(get)]
-    quantity: u64,
-    #[pyo3(get)]
-    fee: String,
-    #[pyo3(get)]
-    impact: String,
-}
-#[pyclass(name = "ExecutionReport", skip_from_py_object)]
-#[derive(Clone)]
-struct ExecutionReportPy {
-    #[pyo3(get)]
-    fills: Vec<FillPy>,
-    #[pyo3(get)]
-    vwap: Option<String>,
-    #[pyo3(get)]
-    remainder: u64,
-    #[pyo3(get)]
-    fees: String,
-    #[pyo3(get)]
-    impact_proxy: String,
-}
-#[pyclass(name = "RunReport")]
-struct RunReportPy {
-    #[pyo3(get)]
-    executions: Vec<ExecutionReportPy>,
-    #[pyo3(get)]
-    final_cash_rub: String,
-    #[pyo3(get)]
-    event_count: u64,
+// Borrow Arrow buffers through the C interface. Python returns only new columns.
+// Retain the original native arrays instead of round-tripping them through Python.
+fn transform_batch(
+    py: Python<'_>,
+    callback: &Py<PyAny>,
+    batch: RecordBatch,
+) -> PyResult<RecordBatch> {
+    let input = batch.to_pyarrow(py)?;
+    let result = callback.call1(py, (input,))?;
+    let dict = result
+        .bind(py)
+        .cast::<PyDict>()
+        .map_err(|_| invalid("callback must return a dict of Arrow arrays"))?;
+    if dict.is_empty() {
+        return Err(invalid("callback returned no columns"));
+    }
+    for key in dict.keys() {
+        let name = key.extract::<String>()?;
+        if name.trim().is_empty() || name == "date" || batch.column_by_name(&name).is_some() {
+            return Err(invalid(format!(
+                "invalid or duplicate feature column {name}"
+            )));
+        }
+    }
+    let columns = py
+        .import("pyarrow")?
+        .call_method1("record_batch", (dict,))?;
+    let extra = RecordBatch::from_pyarrow_bound(&columns)?;
+    if extra.num_rows() != batch.num_rows() {
+        return Err(invalid("callback returned wrong row count"));
+    }
+    let (schema, mut columns, _) = batch.into_parts();
+    let (added, arrays, _) = extra.into_parts();
+    let fields = schema
+        .fields()
+        .iter()
+        .chain(added.fields())
+        .cloned()
+        .collect::<Vec<_>>();
+    columns.extend(arrays);
+    RecordBatch::try_new(arrow_schema::Schema::new(fields).into(), columns)
+        .map_err(|e| invalid(e.to_string()))
 }
 
-fn report(report: ExecutionReport) -> ExecutionReportPy {
-    ExecutionReportPy {
-        fills: report
-            .fills
-            .into_iter()
-            .map(|f| FillPy {
-                price: f.price.to_string(),
-                quantity: f.quantity,
-                fee: f.fee.to_string(),
-                impact: f.impact.to_string(),
-            })
-            .collect(),
-        vwap: report.vwap.map(|v| v.to_string()),
-        remainder: report.remainder,
-        fees: report.fees.to_string(),
-        impact_proxy: report.impact_proxy.to_string(),
+fn archives(
+    engine: &mut BacktestEngine,
+    paths: Vec<PathBuf>,
+    output_dir: PathBuf,
+    features: Option<FeatureConfigPy>,
+    callback: Option<Py<PyAny>>,
+    strategies: Vec<serde_json::Value>,
+) -> Result<RunReportPy, String> {
+    if features
+        .as_ref()
+        .is_some_and(|f| f.instruments != engine.config().instruments)
+    {
+        return Err("feature and backtest instruments must match".into());
     }
+    let job = ArchiveJob {
+        paths: &paths,
+        output_dir: &output_dir,
+        features: features.as_ref().map(|f| &f.config),
+        batch_size: features.as_ref().map_or(65536, |f| f.batch_size),
+        strategies,
+    };
+    let summary = if let Some(func) = callback {
+        let mut transform = |batch| {
+            Python::attach(|py| {
+                transform_batch(py, &func, batch)
+                    .map_err(|e| format!("Python feature callback: {e}"))
+            })
+        };
+        pipeline::run_archives(engine, job, Some(&mut transform))?
+    } else {
+        pipeline::run_archives(engine, job, None)?
+    };
+    Ok(summary.into())
+}
+
+#[pyfunction]
+#[pyo3(signature=(paths,config,output_dir,python_features=None))]
+fn calculate_features(
+    py: Python<'_>,
+    paths: Vec<PathBuf>,
+    config: FeatureConfigPy,
+    output_dir: PathBuf,
+    python_features: Option<Py<PyAny>>,
+) -> PyResult<RunReportPy> {
+    let mut engine =
+        BacktestEngine::features_only(config.instruments.clone(), config.replay.clone())
+            .map_err(|e| invalid(e.0))?;
+    engine
+        .set_max_live_orders(config.max_live_orders)
+        .map_err(|e| invalid(e.0))?;
+    py.detach(move || {
+        archives(
+            &mut engine,
+            paths,
+            output_dir,
+            Some(config),
+            python_features,
+            vec![],
+        )
+    })
+    .map_err(runtime)
 }
 
 #[pyclass(name = "BacktestEngine")]
 struct BacktestEnginePy {
-    // Rust strategies are Send. PyO3 also requires Sync for the wrapper.
-    // The exclusive Python borrow lets get_mut avoid locking during replay.
+    // PyO3 requires Sync. All access uses exclusive Rust borrows, never waits
+    // for a lock while holding the interpreter lock.
     engine: Mutex<BacktestEngine>,
+    strategies: Vec<serde_json::Value>,
 }
-
 impl BacktestEnginePy {
     fn inner(&mut self) -> PyResult<&mut BacktestEngine> {
         self.engine
             .get_mut()
-            .map_err(|_| PyRuntimeError::new_err("engine unavailable"))
+            .map_err(|_| runtime("engine unavailable"))
     }
 }
-
 #[pymethods]
 impl BacktestEnginePy {
     #[new]
     fn new(config: &BacktestConfigPy) -> PyResult<Self> {
-        let engine =
-            BacktestEngine::new(config.build()?).map_err(|e| PyValueError::new_err(e.0))?;
+        let (engine, strategies) = config.build()?;
         Ok(Self {
             engine: Mutex::new(engine),
+            strategies,
         })
     }
-
-    fn run(&mut self, py: Python<'_>, path: String) -> PyResult<RunReportPy> {
+    fn run(&mut self, py: Python<'_>, path: PathBuf) -> PyResult<RunReportPy> {
         let engine = self.inner()?;
-        let result = py.detach(move || {
-            let source = MoexEventSource::from_path(path).map_err(|e| e.to_string())?;
-            engine.run(source).map_err(|e| format!("{e:?}"))
-        });
-        let result: RunReport = result.map_err(PyRuntimeError::new_err)?;
-        Ok(RunReportPy {
-            executions: result.executions.into_iter().map(report).collect(),
-            final_cash_rub: result.final_cash_rub.to_string(),
-            event_count: result.event_count,
+        py.detach(move || {
+            let report = if session::is_history(&path) {
+                engine.run(HistoryReader::open(&path)?)
+            } else {
+                engine.run(MoexEventSource::from_path(&path)?)
+            }
+            .map_err(|e| format!("{}: {e:?}", path.display()))?;
+            RunReportPy::plain(engine, report)
         })
+        .map_err(runtime)
+    }
+    #[pyo3(signature=(paths,output_dir,features=None,python_features=None))]
+    fn run_archives(
+        &mut self,
+        py: Python<'_>,
+        paths: Vec<PathBuf>,
+        output_dir: PathBuf,
+        features: Option<FeatureConfigPy>,
+        python_features: Option<Py<PyAny>>,
+    ) -> PyResult<RunReportPy> {
+        let strategies = self.strategies.clone();
+        let engine = self.inner()?;
+        py.detach(move || {
+            archives(
+                engine,
+                paths,
+                output_dir,
+                features,
+                python_features,
+                strategies,
+            )
+        })
+        .map_err(runtime)
+    }
+    #[pyo3(signature=(instrument,depth=10))]
+    fn snapshot(&mut self, instrument: String, depth: usize) -> PyResult<SnapshotPy> {
+        if depth == 0 {
+            return Err(invalid("depth must be positive"));
+        }
+        self.inner()?
+            .snapshot_depth(&InstrumentId(instrument), depth)
+            .map(Into::into)
+            .ok_or_else(|| runtime("unknown instrument or unavailable book"))
+    }
+    fn load_until(
+        &mut self,
+        py: Python<'_>,
+        paths: Vec<PathBuf>,
+        date: String,
+        cutoff: &str,
+    ) -> PyResult<u64> {
+        let time = history::micros(cutoff)?;
+        let engine = self.inner()?;
+        py.detach(move || session::load_until(engine, &paths, &date, time))
+            .map_err(runtime)
+    }
+
+    fn quote_market_order(&mut self, order: &MarketOrderPy) -> PyResult<ExecutionReportPy> {
+        self.inner()?
+            .quote_market_order(&order.build()?)
+            .map(Into::into)
+            .map_err(|e| runtime(format!("{e:?}")))
     }
 
     fn submit_market_order(&mut self, order: &MarketOrderPy) -> PyResult<ExecutionReportPy> {
         self.inner()?
-            .submit_market_order(MarketOrder {
-                instrument: InstrumentId(order.instrument.clone()),
-                side: side(&order.side)?,
-                quantity: order.quantity,
-            })
-            .map(report)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e:?}")))
+            .submit_market_order(order.build()?)
+            .map(Into::into)
+            .map_err(|e| runtime(format!("{e:?}")))
+    }
+    fn submit_ioc_limit(
+        &mut self,
+        order: &MarketOrderPy,
+        limit_price: &str,
+    ) -> PyResult<ExecutionReportPy> {
+        self.inner()?
+            .submit_ioc_limit(order.build()?, positive_price(limit_price)?)
+            .map(Into::into)
+            .map_err(|e| runtime(format!("{e:?}")))
     }
 }
 
 #[pymodule]
 fn backteste_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<history::HistoryPy>()?;
+    module.add_class::<history::CommandPy>()?;
     module.add_class::<Strategy>()?;
     module.add_class::<BacktestConfigPy>()?;
+    module.add_class::<FeatureConfigPy>()?;
     module.add_class::<MarketOrderPy>()?;
+    module.add_class::<BacktestEnginePy>()?;
+    module.add_class::<LevelPy>()?;
+    module.add_class::<SnapshotPy>()?;
     module.add_class::<FillPy>()?;
     module.add_class::<ExecutionReportPy>()?;
     module.add_class::<RunReportPy>()?;
-    module.add_class::<BacktestEnginePy>()?;
+    module.add_function(wrap_pyfunction!(calculate_features, module)?)?;
     Ok(())
 }

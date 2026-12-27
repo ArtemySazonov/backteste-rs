@@ -33,11 +33,12 @@ class PythonApiTests(unittest.TestCase):
                 report = pool.submit(engine.run, str(path)).result(timeout=5)
 
         self.assertEqual(report.final_cash_rub, "989.75")
-        order = backteste_rs.MarketOrder("AAA", "buy", 2)
-        remaining = engine.submit_market_order(order)
-        self.assertEqual(remaining.vwap, "10.25")
-        self.assertEqual(remaining.fills[0].quantity, 1)
-        self.assertEqual(remaining.remainder, 1)
+        # The prior paper fill debits cash while leaving both units visible.
+        order = backteste_rs.MarketOrder("AAA", "buy", 3)
+        manual = engine.submit_market_order(order)
+        self.assertEqual(manual.vwap, "10.25")
+        self.assertEqual(manual.fills[0].quantity, 2)
+        self.assertEqual(manual.remainder, 1)
 
     def test_completed_trade_pair_limit_is_configurable_and_positive(self):
         config = backteste_rs.BacktestConfig(

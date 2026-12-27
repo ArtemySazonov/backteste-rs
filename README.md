@@ -1,67 +1,114 @@
 # backteste-rs
 
-`backteste-rs` is a Rust order-log replay engine with a Python API. Rust parses
-and replays the MOEX equity/currency Full Orders Log (type A). Python selects
-Rust-native strategies and reads exact-decimal reports. Python callbacks do
-not run for individual events.
+Replay MOEX equity and currency Full Orders Logs (type A), simulate market and immediate-or-cancel (IOC) limit orders, or compute order book features. Rust streams the data, runs strategies and writes Zstandard-compressed Parquet. Python configures the run and can optionally add analytical columns in Arrow batches.
 
-The distribution name is `backteste-rs`. Import it as `backteste_rs`. The
-public classes are `Strategy`, `BacktestConfig`, `MarketOrder`,
-`BacktestEngine`, `Fill`, `ExecutionReport`, and `RunReport`.
+Rust consumers can also use the [incremental L3 and L2, clocks and multi-asset ledger APIs](docs/incremental.md) introduced in 0.2.0.
 
-## Install and run
+[Compose native strategies](docs/blocks.md) from reusable time schedules, exact volume signals, protective price limits and paper execution. The examples cover time-weighted average price (TWAP), an event trigger and a basic depth threshold.
 
-Build and install the extension in the active Python environment with maturin:
+## Get started
+
+Use stable Rust and a Python virtual environment. The extension has no required Python runtime dependencies. Install PyArrow for Python feature callbacks and to read the examples' output.
 
 ```sh
-python -m pip install maturin
-maturin develop
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install 'maturin>=1.5,<2' pyarrow numpy
+maturin develop --release --locked
+python examples/two_days.py
 ```
 
-Run this complete example after installation. It uses a synthetic two-row CSV
-and does not claim to reconstruct a complete exchange opening book.
+[The self-contained example](examples/two_days.py) generates two synthetic sessions in reverse order, buys two units at 100 on day one and sells at 103 on day two. It checks final equity of 1006 RUB and exports a separate Python feature.
+
+## Paper execution and alternative histories
+
+Paper backtests update cash, inventory and P&L and log VWAP and executed volume for each order. Two simultaneous orders see the same historical liquidity. Use `quote_only=True` in `BacktestConfig` for estimates without portfolio accounting or risk checks.
+
+Use `engine.load_until(paths, date, cutoff)` to reconstruct one point in a session. To change liquidity in a separate scenario, pass `replay_future=True` to `AlternativeHistory`. Rust interleaves your commands with later historical adds and cancellations and computes fresh trades against the changed book. The result is a replayable Parquet order log. With the default `replay_future=False`, only your commands follow the cutoff.
+
+[API guide](docs/alternative-history.md) · [Runnable example](examples/alternative_history.py)
+
+## Backtest your archives
+
+Supply ZIP paths, dated plain files or generated Parquet histories. Each member must be named `OrderLogYYYYMMDD.txt`, `OrderLogYYYYMMDD.csv` or `OrderLogYYYYMMDD`. Safe subdirectories are allowed. Each date must occur exactly once across all inputs. Choose a new output directory for each run.
 
 ```python
-import backteste_rs
 from pathlib import Path
-from tempfile import TemporaryDirectory
+import backteste_rs as bt
 
-with TemporaryDirectory() as directory:
-    sample = Path(directory) / "sample.csv"
-    sample.write_text(
-        "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n"
-        "1,SBER,S,100000000000,10,1,100,2,,\n"
-        "2,SBER,B,100000000001,11,1,99,2,,\n",
-        encoding="utf-8",
-    )
-    strategy = backteste_rs.Strategy("once_after_events", 1, "SBER", "buy", 1)
-    config = backteste_rs.BacktestConfig(
-        [("SBER", 2, 0)],
-        "1000000",
-        observation="each_record",
-        strategies=[strategy],
-    )
-    report = backteste_rs.BacktestEngine(config).run(str(sample))
-    assert len(report.executions) == 1
-    execution = report.executions[0]
-    assert len(execution.fills) == 1
-    assert execution.vwap == "100"
-    assert report.final_cash_rub == "999900"
-    print(len(execution.fills), execution.vwap, report.final_cash_rub)
+paths = sorted(Path("data").glob("*.zip"))
+instruments = [("SBER", 2, 0), ("GAZP", 2, 0)]
+config = bt.BacktestConfig(
+    instruments, "1000000", fee_rate="0.0005", observation="each_record",
+    strategies=[
+        bt.Strategy.twap("SBER", "buy", 100, start="100000000", end="110000000",
+                         slices=6, lot_size=10, limit_price="311.50"),
+        bt.Strategy("once_after_events", 500, "GAZP", "buy", 2, limit_price="150"),
+    ],
+)
+engine = bt.BacktestEngine(config)
+report = engine.run_archives(paths, output_dir="results/run-001")
+print(report.final_equity_rub, report.max_drawdown, report.rejection_count)
+print(engine.snapshot("SBER", depth=5).bids)
 ```
 
-The bundled `OrderLog20200218.txt` is 177 MB and contains 307 symbols. Full
-replay is not validated and an integration run reported `Book(Overfill)`; its
-cause is unknown. Do not use the SBER-only example against that file. Filtered
-replay is unsupported unless selected rows preserve required source order and
-state. Filtering does not establish a complete opening book. No replay,
-memory, or runtime result is claimed for future 1 TB workloads.
+Pass cash, rates, thresholds and prices as decimal strings. Instrument tuples hold symbol, price scale and quantity scale. Scales are metadata. Quantities are integer feed units, and the engine assumes a shared RUB account with no FX or lot conversion.
 
-All exact decimal values passed to and returned from the API are decimal
-strings. Do not pass binary floating-point values. `BacktestConfig` accepts
-positive limits for pending pairs, completed pair identifiers, execution
-reports, and positions. `completed_trade_pair_limit` defaults to 1,000,000.
-`MarketOrder` and `submit_market_order` provide direct simulated order
-submission. Reports expose fills, VWAP, remainder, fees, and impact proxy.
-`BacktestEngine.run` releases the Python Global Interpreter Lock while Rust
-reads and replays the file.
+The reader streams ZIP members directly into the parser. Source archives stay intact and no unpacked logs are created. Daily sessions run in date order. Books and trade IDs reset, while cash, inventory, marks, strategy state and the selected event counter continue. All rows are parsed. Only configured symbols enter replay, and the report counts skipped rows.
+
+## Optional L3 price ring
+
+Set `ring_capacity=1024, ring_price_scale=2` on `BacktestConfig`, standalone `FeatureConfig` or `AlternativeHistory` to keep a moving window of cent prices on each side. The default uses ordered trees. Both retain all live orders through large price jumps. Sparse overflow keeps distant and off-grid levels tradable. See [storage, memory limits and Rust configuration](docs/core.md#l3-storage).
+
+## Features without trading
+
+```python
+import pyarrow.compute as pc
+
+def relative_spread(batch):
+    return {"relative_spread": pc.divide(batch["spread"], batch["midprice"])}
+
+features = bt.FeatureConfig(
+    instruments, features=["top_of_book", "depth", "spread", "midprice", "imbalance"],
+    depth=10, every=1, batch_size=65536,
+)
+report = bt.calculate_features(paths, features, "results/features-001",
+                               python_features=relative_spread)
+print(report.feature_count)
+```
+
+Omit `python_features` for fully native execution. To export features during trading, pass `features=features` and optionally `python_features=relative_spread` to `run_archives`. Both configs must use the same instruments in the same order. Replay limits come from `BacktestConfig` in combined runs and from `FeatureConfig` in standalone runs.
+
+Callbacks receive PyArrow RecordBatches via the Arrow C interface. Return a dictionary of new, equal-length columns with stable names, order and types across batches and days. Use flat typed arrays of integers, float32/64, Boolean, UTF-8 strings, date32 or timestamps. Use explicitly typed nulls. The final batch of each day may be short. Callbacks run only for export and cannot feed signals into trading. The GIL is released during native replay.
+
+## Read results
+
+`summary.json` contains inputs, counts, configuration and performance. Each populated table is a Parquet dataset under `<output>/<table>/date=YYYYMMDD/part-*.parquet`. Files and directories for empty tables are omitted.
+
+| Table | Contents |
+| --- | --- |
+| orders | VWAP and executed_volume per request, including rejected and unfilled orders |
+| fills | Per-price executions joined to orders by order_id |
+| positions | End-of-session units and average cost per configured symbol |
+| equity | Account values at strategy observations and session close |
+| features | Native and optional Python columns at the configured sample cadence |
+
+Read a dataset with `pyarrow.parquet.read_table("results/run-001/orders")`. Use `seq` for the global selected event count, `micros` for time since midnight, and `session_date` for the trading date. Ledger decimals are strings. Analytical columns are float64 and may lose precision. Returns and drawdown are fractions. Feature-only reports use counts, with no portfolio in the summary.
+
+## Validation and limits
+
+The archive workflow stops on inconsistent selected orders, incomplete trades, resource limits or output errors. It discards staged results. Use a fresh engine after failure. The original 2020 sample and exchange PDFs are absent from Git. A recorded NVTK overfill is reproduced in a synthetic regression. Full historical replay and production-scale performance need verification with representative archives.
+
+- [Engine behavior and extension points](docs/core.md)
+- [Feed contract](docs/moex-format.md) and [input limits](docs/moex-parser.md)
+- [Migration from the original API](docs/migration.md)
+- [Benchmarks and memory measurements](benchmarks/README.md)
+- [Python signatures](backteste_rs.pyi)
+- [Contribution scope and development checks](CONTRIBUTING.md)
+
+```sh
+cargo fmt --all -- --check
+cargo test --workspace --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
+python -m unittest discover -s tests
+```
