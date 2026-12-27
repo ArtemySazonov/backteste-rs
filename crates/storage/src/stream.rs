@@ -45,8 +45,15 @@ impl SessionStream {
                     let _ = tx.send(batch);
                 }
                 result
-            })
-            .map_err(|e| format!("cannot start session reader: {e}"))?;
+            });
+        Self::from_worker(rx, worker)
+    }
+
+    fn from_worker(
+        rx: Receiver<Vec<OrderEvent>>,
+        worker: std::io::Result<JoinHandle<Result<(), String>>>,
+    ) -> Result<Self, String> {
+        let worker = worker.map_err(|e| format!("cannot start session reader: {e}"))?;
         Ok(Self {
             batches: Some(rx),
             worker: Some(worker),

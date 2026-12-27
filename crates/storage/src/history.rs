@@ -76,16 +76,16 @@ impl Session {
         if t < self.time || t >= DAY_MICROS {
             return Err("TIME outside day or decreasing".into());
         }
-        match origin {
-            "historical" | "inherited" if t <= self.cutoff && !self.synthetic => {}
-            "generated" | "rematched" if t >= self.cutoff => self.synthetic = true,
+        let synthetic = match origin {
+            "historical" | "inherited" if t <= self.cutoff && !self.synthetic => false,
+            "generated" | "rematched" if t >= self.cutoff => true,
             _ => {
                 return Err(format!(
                     "invalid origin {origin:?} at {t} for cutoff {}",
                     self.cutoff
                 ))
             }
-        }
+        };
         if e.instrument.0.trim().is_empty() || e.instrument.0.len() > 65536 {
             return Err("invalid SECCODE".into());
         }
@@ -97,6 +97,7 @@ impl Session {
             (OrderAction::Add | OrderAction::Cancel, None, None) => {}
             _ => return Err("TRADENO and positive TRADEPRICE required only for trades".into()),
         }
+        self.synthetic = synthetic;
         self.seq = e.sequence.0;
         self.time = t;
         Ok(())
@@ -357,6 +358,10 @@ pub struct HistoryReader {
     ended: bool,
 }
 
+fn parquet_error(error: parquet::errors::ParquetError) -> String {
+    error.to_string()
+}
+
 impl HistoryReader {
     pub fn open(path: &Path) -> Result<Self, String> {
         Self::read_header(path).map_err(|e| format!("{}: {e}", path.display()))
@@ -364,7 +369,7 @@ impl HistoryReader {
 
     fn read_header(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| e.to_string())?;
-        let builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(|e| e.to_string())?;
+        let builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(parquet_error)?;
         let expected = schema();
         let fields = builder.schema().fields();
         if fields.len() != expected.fields().len()
@@ -378,11 +383,11 @@ impl HistoryReader {
         let mut reader = builder
             .with_batch_size(BATCH_SIZE)
             .build()
-            .map_err(|e| e.to_string())?;
+            .map_err(parquet_error)?;
         let batch = reader
             .next()
             .transpose()
-            .map_err(|e| e.to_string())?
+            .map_err(parquet_error)?
             .filter(|batch| batch.num_rows() > 0)
             .ok_or("empty history")?;
         let first = Row {
@@ -421,7 +426,7 @@ impl HistoryReader {
             let Some(batch) = self.reader.next() else {
                 return Ok(None);
             };
-            self.batch = batch.map_err(|e| e.to_string())?;
+            self.batch = batch.map_err(parquet_error)?;
             self.index = 0;
         }
         let row = Row {

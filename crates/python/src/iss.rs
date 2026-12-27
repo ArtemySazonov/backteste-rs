@@ -190,7 +190,9 @@ impl IssInstrumentMetadataPy {
 }
 
 fn timestamp(now: SystemTime) -> PyResult<String> {
-    let elapsed = now.duration_since(UNIX_EPOCH).map_err(|e| runtime(e.to_string()))?;
+    let elapsed = now
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| runtime(e.to_string()))?;
     Ok(format!("unix-seconds:{}", elapsed.as_secs()))
 }
 

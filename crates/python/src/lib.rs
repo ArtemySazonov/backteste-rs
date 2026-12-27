@@ -32,7 +32,9 @@ fn config_error(error: ConfigError) -> PyErr {
 }
 
 fn exclusive<'a, T>(state: &'a mut Mutex<T>, name: &str) -> PyResult<&'a mut T> {
-    state.get_mut().map_err(|_| runtime(format!("{name} unavailable")))
+    state
+        .get_mut()
+        .map_err(|_| runtime(format!("{name} unavailable")))
 }
 fn decimal(value: &str) -> PyResult<Decimal> {
     value
@@ -122,8 +124,11 @@ fn transform_batch(
         .cloned()
         .collect::<Vec<_>>();
     columns.extend(arrays);
-    RecordBatch::try_new(arrow_schema::Schema::new(fields).into(), columns)
-        .map_err(|e| invalid(format!("callback returned invalid columns or wrong row count: {e}")))
+    RecordBatch::try_new(arrow_schema::Schema::new(fields).into(), columns).map_err(|e| {
+        invalid(format!(
+            "callback returned invalid columns or wrong row count: {e}"
+        ))
+    })
 }
 
 fn archives(

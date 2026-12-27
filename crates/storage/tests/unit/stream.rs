@@ -55,3 +55,25 @@ fn abort_with_backpressure_joins_reader() {
     assert_eq!(stream.through(0).next_event().unwrap(), None);
     drop(stream);
 }
+
+#[test]
+fn failed_worker_start_is_not_an_empty_session() {
+    let (_tx, rx) = sync_channel(1);
+    let error = std::io::Error::other("no threads available");
+    let result = SessionStream::from_worker(rx, Err(error));
+    assert_eq!(result.err().unwrap(), "cannot start session reader: no threads available");
+}
+
+#[test]
+fn reader_panic_preserves_the_error_across_windows() {
+    let (tx, rx) = sync_channel(1);
+    let worker = thread::spawn(move || {
+        drop(tx);
+        panic!("simulated decoder panic");
+    });
+    let mut stream = SessionStream::from_worker(rx, Ok(worker)).unwrap();
+    for cutoff in [0, u64::MAX] {
+        let error = stream.through(cutoff).next_event().unwrap_err();
+        assert_eq!(error.0, "session reader panicked");
+    }
+}

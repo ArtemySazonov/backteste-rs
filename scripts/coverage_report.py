@@ -43,12 +43,29 @@ def export(run, report, sources):
     args.extend(["-sources", *sorted(sources)])
     llvm = tools / "llvm-cov"
     subprocess.run([llvm, "report", *args], check=True)
+    diagnostics = subprocess.run(
+        [llvm, "report", "-dump", *args], capture_output=True, text=True, errors="replace"
+    )
+    for line in diagnostics.stderr.splitlines():
+        if "mismatch" in line.lower() or "error" in line.lower():
+            print("COVERAGE_DIAGNOSTIC", line[:350])
     lcov = report / "workspace.lcov"
     with lcov.open("w") as stream:
         subprocess.run([llvm, "export", "-format=lcov", *args], stdout=stream, check=True)
     raw = subprocess.check_output([llvm, "export", *args])
     data = json.loads(raw)["data"][0]
     missed_functions(data["functions"], sources)
+    for entry in data["files"]:
+        if entry["summary"]["lines"]["covered"] != entry["summary"]["lines"]["count"]:
+            print("SOURCE", entry["filename"], entry["summary"]["lines"])
+    for f in data["functions"]:
+        filename = f["filenames"][0]
+        if "crates/python/src/" in filename and "pymethod_get" in f["name"]:
+            print("GETTER", f["name"][-120:], f["count"], f["regions"][0])
+        if "crates/core/src/" in filename or "crates/python/src/config.rs" in filename:
+            zeros = [r[:4] for r in f["regions"] if not r[4] and r[7] == 0]
+            if zeros:
+                print("ZERO", Path(filename).name, f["name"][-60:], zeros[:18])
     summary = {
         "totals": data["totals"],
         "files": {entry["filename"]: entry["summary"] for entry in data["files"]},

@@ -210,3 +210,40 @@ fn transformed_schema_must_stay_stable_across_dates() {
         .contains("schema changed"));
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn bad_output_configuration_never_leaves_a_stage() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("run");
+    for batch in [0, 1_048_577] {
+        assert!(Output::new(&path, batch, None).is_err());
+    }
+    for date in ["2024011", "2024/101"] {
+        let mut output = Output::new(&path, 1, None).unwrap();
+        assert!(output.start_day(date).unwrap_err().contains("YYYYMMDD"));
+        assert!(output.finish(json!({})).is_err());
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    fs::write(&path, b"preserve").unwrap();
+    assert!(Output::new(&path.join("invalid"), 1, None).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"preserve");
+}
+
+#[test]
+fn an_execution_before_the_first_session_poisons_the_whole_run() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("run");
+    let mut output = Output::new(&path, 2, None).unwrap();
+    let order = MarketOrder {
+        instrument: InstrumentId("AAA".into()),
+        side: Side::Buy,
+        quantity: 1,
+    };
+    let err = output
+        .execution(1, 0, &order, None, Err(&ExecutionError::InsufficientCash))
+        .unwrap_err();
+    assert!(err.contains("session has not started"));
+    assert!(output.start_day("20240201").is_err());
+    assert!(output.finish(json!({})).is_err());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}

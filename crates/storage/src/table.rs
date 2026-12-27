@@ -179,6 +179,10 @@ impl<'a> Table<'a> {
     }
 
     fn flush(&mut self) -> Result<(), String> {
+        self.flush_with_limits(STRING_LIMIT, GROUPS_PER_FILE)
+    }
+
+    fn flush_with_limits(&mut self, max_bytes: usize, max_groups: usize) -> Result<(), String> {
         if self.rows == 0 {
             return Ok(());
         }
@@ -256,13 +260,17 @@ impl<'a> Table<'a> {
         }
         let writer = self.writer.as_mut().ok_or("missing Parquet writer")?;
         writer.write(&batch).map_err(error)?;
-        if writer.in_progress_size() >= STRING_LIMIT {
+        if writer.in_progress_size() >= max_bytes {
             writer.flush().map_err(error)?;
         }
-        if writer.flushed_row_groups().len() >= GROUPS_PER_FILE {
+        if writer.flushed_row_groups().len() >= max_groups {
             self.close_file()?;
         }
         self.rows = 0;
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/table.rs"]
+mod tests;

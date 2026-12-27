@@ -163,3 +163,6 @@ fn reject_other_parquet_schemas() {
         .unwrap();
     assert!(HistoryReader::open(&path).err().unwrap().contains("schema"));
 }
+
+#[path = "history/validation.rs"]
+mod validation;

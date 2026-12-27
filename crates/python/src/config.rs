@@ -50,9 +50,7 @@ pub(super) fn book_backend(
         capacity,
         price_scale,
     };
-    backend
-        .validate(instruments.len())
-        .map_err(config_error)?;
+    backend.validate(instruments.len()).map_err(config_error)?;
     Ok(backend)
 }
 

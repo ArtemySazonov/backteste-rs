@@ -172,9 +172,14 @@ fn invalid_source_or_configuration_never_publishes_a_prefix() {
 
     let mut cfg = config("0");
     let load = |instruments: &[InstrumentConfig]| {
-        HistoryBranch::load(&mut Offline, instruments, OPEN, cfg.replay.clone(), 20, |_| {
-            panic!("unexpected output")
-        })
+        HistoryBranch::load(
+            &mut Offline,
+            instruments,
+            OPEN,
+            cfg.replay.clone(),
+            20,
+            |_| panic!("unexpected output"),
+        )
         .err()
         .unwrap()
     };
