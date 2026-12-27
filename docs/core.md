@@ -56,7 +56,7 @@ Cash uses checked base-10 arithmetic with up to 38 fractional digits. Fees equal
 
 `storage::alternative::AlternativeHistory::continuing` streams the selected day once. A Rust worker keeps the reader open across Python calls and passes selected events in batches of at most 1,024 rows through a two-batch queue. Each inclusive time window retains the first later record for the next call. Publication waits for a successful reader exit, including ZIP size and checksum checks. Abort disconnects the queue before joining the reader.
 
-At the cutoff, `HistoryBranch` keeps a separate copy of the validated source ledger. The original and scenario ledgers each enforce the configured live-order and trade-pair limits. The matcher indexes scenario orders by price and arrival sequence. A source order that loses its ID to an explicit replacement is tracked until the original order closes, so its cancellation cannot target the replacement. Only the original ledger sees source trade legs after the cutoff. The scenario ledger validates the new trade pairs as they are written. See the [matching rules and examples](alternative-history.md).
+In continuation mode, `HistoryBranch` retains the validated original ledger alongside the matcher's book. The two timelines enforce separate live-order and trade-pair limits. The matcher indexes scenario orders by price and arrival sequence. A source order that loses its ID to an explicit replacement is tracked until the original order closes, so its cancellation cannot target the replacement. Only the original ledger sees source trade legs after the cutoff. The matcher validates all generated rows before it commits a command. See the [matching rules and examples](alternative-history.md).
 
 ## Features
 

@@ -12,6 +12,35 @@ Generate the signatures for your checkout with `cargo doc --workspace --locked -
 | [ArchiveJob](../crates/storage/src/pipeline.rs) | Configure dated inputs and an output directory |
 | [HistoryBranch](../crates/core/src/branch.rs) | Maintain source and rematched scenario states |
 
+## Atomic book updates
+
+Use `apply` for one event or `apply_batch` for an ordered group of dependent edits. This example groups cancellation and replacement so a bad replacement leaves the resting order intact.
+
+```rust
+use backteste_rs_core::{Book, BookError, EventSeq, OrderAction, OrderEvent};
+
+fn replace(
+    book: &mut Book,
+    resting: &OrderEvent,
+    replacement: OrderEvent,
+) -> Result<(), BookError> {
+    let next = book.sequence().0.checked_add(1).ok_or(BookError::Overflow)?;
+    let remaining = book
+        .remaining(resting.side, resting.order_id)
+        .ok_or(BookError::UnknownOrder)?;
+    let cancel = OrderEvent {
+        sequence: EventSeq(next),
+        timestamp: replacement.timestamp.clone(),
+        action: OrderAction::Cancel,
+        volume: remaining,
+        ..resting.clone()
+    };
+    book.apply_batch(&[cancel, replacement])
+}
+```
+
+Pass the original add as `resting`. The cancellation uses the remaining size after any partial fills. The replacement needs a sequence strictly after the cancellation. If its validation fails, the original order keeps its quantity and the sequence stays unchanged. See [the executable examples](../crates/core/tests/ring/atomic.rs) for cancellation, ID reuse and rollback. Use [incremental replay](incremental.md) for the cross-instrument trade-pair barrier.
+
 ## Extending the core
 
 Implement `EventSource` to feed ordered data. Give each data row an increasing `EventSeq`, respect the session clock and scope IDs by instrument. The [MOEX reader](../crates/moex/src/lib.rs) shows the required trade fields. Errors from the source abort the run.

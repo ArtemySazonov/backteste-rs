@@ -127,3 +127,33 @@ fn empty_final_depth_keeps_the_committed_identity_and_sequence_only() {
         assert_eq!(book.apply(&first), Err(BookError::Sequence));
     }
 }
+
+#[test]
+fn rejected_replacement_cannot_relabel_the_book_or_cancel_the_remaining_lots() {
+    for backend in [OrderBookBackend::Tree, ring(2, 0)] {
+        let mut book = Book::with_backend(backend).unwrap();
+        let initial = add(1, Side::Buy, price(98), 6);
+        book.apply(&initial).unwrap();
+        book.apply(&trade(2, &initial, 2)).unwrap();
+        let before = book.snapshot(symbol(), BookCompleteness::FromFileStart);
+        let mut cancel = cancelled(3, &initial);
+        cancel.volume = 4;
+        let mut replacement = add(4, Side::Buy, price(102), 3);
+        replacement.order_id = initial.order_id;
+        replacement.instrument = InstrumentId("OTHER".into());
+        let rejected = [cancel, replacement];
+        assert_eq!(book.apply_batch(&rejected), Err(BookError::InvalidEvent));
+        let requested = rejected[1].instrument.clone();
+        let after = book.snapshot(requested, BookCompleteness::FromFileStart);
+        assert_eq!(after, before);
+        assert_eq!(book.remaining(initial.side, initial.order_id), Some(4));
+
+        let mut corrected = rejected;
+        corrected[1].instrument = symbol();
+        book.apply_batch(&corrected).unwrap();
+        assert_eq!(book.sequence(), EventSeq(4));
+        assert_eq!(book.remaining(initial.side, initial.order_id), Some(3));
+        assert_eq!(book.price(initial.side, initial.order_id), Some(price(102)));
+        assert_eq!(book.order_count(), 1);
+    }
+}

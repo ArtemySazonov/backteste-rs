@@ -4,6 +4,10 @@ The default book remains the tree. Rust callers constructing an `Observation` di
 
 The Rust helpers `date_from_ymd` and `parse_session_date` return a `time::Date`. The first accepts numeric eight-digit ledger keys. The second requires exactly eight ASCII digits and preserves support for leading zeroes in four-digit years. Both use the Gregorian calendar. A valid date alone gives no information about trading hours or settlement.
 
+## Atomic L3 updates
+
+Single-row callers can keep using `Book::apply`. For one instrument, replace a loop of dependent edits with [`Book::apply_batch`](rust-api.md#atomic-book-updates) when an error must roll back the entire group. The book stays bound to its previous instrument and sequence on rejection. Rust users of `Matcher::submit` must stage external writes until the command succeeds. Recreate a matcher after a sink error. The Python history writer handles staging automatically.
+
 ## Combining the streaming and development APIs
 
 The four crates and the Python distribution use version 0.3.0. Python builds use the locked PyO3 0.29 release. Use `backteste_rs.__version__` to check the installed extension. Older 0.1.0 wheels lack `FeatureConfig`, `calculate_features`, `OrderCommand` and `AlternativeHistory`.

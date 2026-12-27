@@ -3,6 +3,7 @@
 | Capability | Contract | Example or test |
 | --- | --- | --- |
 | Historical L3 replay and exact prices | [Core](core.md) | [Tree and ring parity](../crates/core/tests/ring.rs) |
+| Atomic order groups and matcher commits | [Update guarantees](architecture.md#atomic-updates) | [Rollback](../crates/core/tests/ring/atomic.rs) and [independent replay](../crates/core/tests/ring/scenario.rs) |
 | Streaming sessions and archive integrity | [Input limits](moex-parser.md) | [Archive checks](../tests/test_archives.py) |
 | Non-impact market and IOC fills | [Execution](execution.md) | [Repeated orders](../tests/test_paper_isolation.py) |
 | Native order scheduling | [Building blocks](blocks.md) | [TWAP](../crates/core/examples/twap.rs) |

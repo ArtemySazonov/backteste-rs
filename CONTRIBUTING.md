@@ -23,6 +23,8 @@ python -m pip install 'pytest>=8,<10'
 python -m pytest -q tests
 ```
 
+Keep private tests under each crate's `tests/unit/` and public API tests in `tests/` at the crate root. Python tests live in the repository's `tests/` directory. Run the [workspace coverage check](docs/coverage.md) in a disposable environment. CI verifies all production lines and functions, including the native Python extension.
+
 For book changes, compare ordered tree and ring results on the same input. Exercise cancellations, partial executions, large price jumps and failed updates. For changes to the hot path, report the hardware, workload and [benchmark](benchmarks/README.md) before and after the change. Include both normal and adverse cases.
 
 Use synthetic, redistributable fixtures. A small sequence that fails before the change makes an issue reproducible without uploading market data.

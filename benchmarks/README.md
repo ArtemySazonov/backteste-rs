@@ -26,6 +26,21 @@ heaptrack "$bench" --test
 
 Inspect the allocation calls and peak heap in Heaptrack, including the stacks under the engine's replay methods. Running under a profiler adds timing overhead.
 
+### Atomic L3 update comparison
+
+[Criterion results](https://github.com/ArtemySazonov/backteste-rs/actions/runs/52175429792/job/161340200365) compare the same replay benchmark at `e06a14a` and `feee7dd`. Both release builds ran on one shared GitHub-hosted Linux runner with 4 x86_64 vCPUs on an Intel Xeon 6975P-C, ext2/ext3, Rust 1.101.0 and Python 3.14.4. The timed code is Rust only.
+
+The two timing columns list both Criterion estimates in milliseconds for the workloads above. The run order was baseline, candidate, candidate, baseline. Each pass used 20 samples, one second of warmup and a two-second measurement target per workload. Throughput change equals the baseline mean time divided by the candidate mean time, minus one. These numbers describe a shared runner and synthetic data. Measure your own feed before sizing a deployment.
+
+| Workload | Baseline (ms) | Atomic (ms) | Throughput change |
+| --- | ---: | ---: | ---: |
+| Replay with cancellations | 5.102, 5.188 | 4.817, 4.830 | +6.7% |
+| Replay with paired trades | 4.777, 4.879 | 4.650, 4.682 | +3.5% |
+| Local prices, tree | 4.826, 4.856 | 4.510, 4.516 | +7.3% |
+| Local prices, ring | 3.593, 3.621 | 2.324, 2.339 | +54.7% |
+| Large jumps, tree | 6.705, 6.708 | 5.413, 5.472 | +23.2% |
+| Large jumps, ring | 6.078, 6.071 | 4.218, 4.287 | +42.8% |
+
 ## ZIP to Parquet
 
 Build and install the release wheel in a virtual environment on Linux or macOS.
