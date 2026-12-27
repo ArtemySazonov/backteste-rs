@@ -1,6 +1,7 @@
 //! Row validation is read-only. A failed row or batch never enters the
 //! commit step, so failures require neither inverse events nor a book clone.
 use super::*;
+use std::collections::hash_map::Entry;
 
 type OrderKey = (Side, OrderId);
 type PriceKey = (Side, Decimal);
@@ -15,8 +16,10 @@ fn validate(
     }
     if event.volume == 0
         || event.price.coefficient() < 0
-        || event.instrument.0.is_empty()
-        || instrument.is_some_and(|id| id != &event.instrument)
+        || match instrument {
+            Some(id) => id != &event.instrument,
+            None => event.instrument.0.trim().is_empty(),
+        }
     {
         return Err(BookError::InvalidEvent);
     }
@@ -77,7 +80,10 @@ fn transition(
 /// Dropping the preparation aborts the row. Commit cannot return an error.
 #[must_use]
 pub(crate) struct PreparedUpdate<'a> {
-    book: &'a mut Book,
+    slot: Entry<'a, OrderKey, LiveOrder>,
+    levels: &'a mut Levels,
+    instrument: &'a mut Option<InstrumentId>,
+    sequence: &'a mut EventSeq,
     event: &'a OrderEvent,
     order: Option<LiveOrder>,
     level: Totals,
@@ -85,26 +91,26 @@ pub(crate) struct PreparedUpdate<'a> {
 
 impl PreparedUpdate<'_> {
     pub(crate) fn commit(self) {
-        let event = self.event;
-        self.book
-            .put_order((event.side, event.order_id), self.order);
-        self.book.put_level((event.side, event.price), self.level);
-        if self.book.instrument.is_none() {
-            self.book.instrument = Some(event.instrument.clone());
+        set_order(self.slot, self.order);
+        self.levels.set(self.event.price, self.level);
+        if self.instrument.is_none() {
+            *self.instrument = Some(self.event.instrument.clone());
         }
-        self.book.sequence = event.sequence;
+        *self.sequence = self.event.sequence;
+    }
+}
+
+/// Write the final order state. A batch that both adds and removes a new
+/// order ends with a vacant slot and no value to install.
+fn set_order(slot: Entry<'_, OrderKey, LiveOrder>, order: Option<LiveOrder>) {
+    if let Some(order) = order {
+        slot.insert_entry(order);
+    } else if let Entry::Occupied(slot) = slot {
+        slot.remove();
     }
 }
 
 impl Book {
-    fn put_order(&mut self, key: OrderKey, value: Option<LiveOrder>) {
-        if let Some(order) = value {
-            self.orders.insert(key, order);
-        } else {
-            self.orders.remove(&key);
-        }
-    }
-
     fn put_level(&mut self, (side, price): PriceKey, totals: Totals) {
         match side {
             Side::Buy => self.bids.set(price, totals),
@@ -124,13 +130,24 @@ impl Book {
         event: &'a OrderEvent,
     ) -> Result<PreparedUpdate<'a>, BookError> {
         validate(self.sequence, self.instrument(), event)?;
-        let key = (event.side, event.order_id);
-        let prior = self.orders.get(&key).copied();
-        let totals = self.side(event.side).get(event.price).unwrap_or_default();
+        let levels = match event.side {
+            Side::Buy => &mut self.bids,
+            Side::Sell => &mut self.asks,
+        };
+        // Keep the entry across validation and commit. No second hash lookup
+        // is needed and the order cannot be replaced between the two steps.
+        let slot = self.orders.entry((event.side, event.order_id));
+        let prior = match &slot {
+            Entry::Occupied(entry) => Some(*entry.get()),
+            Entry::Vacant(_) => None,
+        };
+        let totals = levels.get(event.price).unwrap_or_default();
         let (order, level) = transition(event, prior, totals)?;
-
         Ok(PreparedUpdate {
-            book: self,
+            slot,
+            levels,
+            instrument: &mut self.instrument,
+            sequence: &mut self.sequence,
             event,
             order,
             level,
@@ -160,7 +177,7 @@ impl Book {
         let sequence = batch.sequence;
         let edits = batch.edits;
         for (key, order) in edits.orders {
-            self.put_order(key, order);
+            set_order(self.orders.entry(key), order);
         }
         // Keep ring placement deterministic regardless of hash seeds.
         for key in edits.priority {

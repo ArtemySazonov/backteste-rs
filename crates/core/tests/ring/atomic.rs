@@ -107,3 +107,23 @@ proptest! {
         compare(&reference, &book);
     }
 }
+
+#[test]
+fn empty_final_depth_keeps_the_committed_identity_and_sequence_only() {
+    for backend in [OrderBookBackend::Tree, ring(1, 0)] {
+        let mut book = Book::with_backend(backend).unwrap();
+        let first = add(1, Side::Sell, price(23), 2);
+        let mut blank = first.clone();
+        blank.instrument = InstrumentId("  ".into());
+        assert_eq!(book.apply(&blank), Err(BookError::InvalidEvent));
+        assert_eq!(book.instrument(), None);
+        book.apply_batch(&[first.clone(), cancelled(2, &first)])
+            .unwrap();
+        assert_eq!(book.instrument(), Some(&symbol()));
+        assert_eq!(book.sequence(), EventSeq(2));
+        assert_eq!(book.order_count(), 0);
+        assert!(book.best_ask().is_none());
+        assert_eq!(book.remaining(first.side, first.order_id), None);
+        assert_eq!(book.apply(&first), Err(BookError::Sequence));
+    }
+}

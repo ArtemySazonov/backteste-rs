@@ -1,7 +1,7 @@
 //! Reconcile trade legs in source order. No observer can see a partially
 //! reconciled book, even when another instrument trades between the legs.
 use crate::*;
-use std::collections::HashSet;
+use std::collections::{hash_map::Entry, HashSet};
 
 type TradeKey = (InstrumentId, TradeId);
 
@@ -139,31 +139,34 @@ impl Replay {
                 .trade_price
                 .filter(|p| p.coefficient() > 0)
                 .ok_or(RunError::InvalidTrade)?;
-            if let Some(&(side, qty, price)) = self.pending.get(&key) {
-                if side == event.side || event.volume != qty || trade_price != price {
-                    return Err(RunError::InvalidTrade);
+            let pending = self.pending.len();
+            match self.pending.entry(key) {
+                Entry::Occupied(leg) => {
+                    let &(side, qty, price) = leg.get();
+                    if side == event.side || event.volume != qty || trade_price != price {
+                        return Err(RunError::InvalidTrade);
+                    }
+                    let update = book.prepare(event).map_err(RunError::Book)?;
+                    on_trade(trade_price)?;
+                    update.commit();
+                    let (key, _) = leg.remove_entry();
+                    self.completed.insert(key);
+                    completed = true;
                 }
-
-                let update = book.prepare(event).map_err(RunError::Book)?;
-                on_trade(trade_price)?;
-                update.commit();
-                self.pending.remove(&key);
-                self.completed.insert(key);
-                completed = true;
-            } else {
-                if self.completed.contains(&key) {
-                    return Err(RunError::InvalidTrade);
+                Entry::Vacant(leg) => {
+                    if self.completed.contains(leg.key()) {
+                        return Err(RunError::InvalidTrade);
+                    }
+                    // Reserve a completion slot before touching the first order.
+                    if self.completed.len() + pending >= cfg.completed_trade_pair_limit {
+                        return Err(RunError::SeenTradeLimit);
+                    }
+                    if pending >= cfg.pending_trade_pair_limit {
+                        return Err(RunError::Book(BookError::PendingLimit));
+                    }
+                    book.apply(event).map_err(RunError::Book)?;
+                    leg.insert((event.side, event.volume, trade_price));
                 }
-                // Reserve a completion slot before touching the first order.
-                if self.completed.len() + self.pending.len() >= cfg.completed_trade_pair_limit {
-                    return Err(RunError::SeenTradeLimit);
-                }
-                if self.pending.len() >= cfg.pending_trade_pair_limit {
-                    return Err(RunError::Book(BookError::PendingLimit));
-                }
-                book.apply(event).map_err(RunError::Book)?;
-                self.pending
-                    .insert(key, (event.side, event.volume, trade_price));
             }
         } else {
             book.apply(event).map_err(RunError::Book)?;
