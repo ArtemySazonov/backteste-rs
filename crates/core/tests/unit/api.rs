@@ -1,10 +1,12 @@
-use crate::{FeedError, ReplayConfig};
+use super::*;
 
-mod book;
-mod decimal;
-mod engine;
-mod execution;
-mod strategy;
+#[test]
+fn strategy_and_engine_are_send() {
+    fn assert_send<T: Send>() {}
+
+    assert_send::<Box<dyn RustStrategy>>();
+    assert_send::<BacktestEngine>();
+}
 
 #[test]
 fn replay_configuration_defaults_match_documented_limits() {

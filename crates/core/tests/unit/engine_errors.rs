@@ -12,19 +12,19 @@ impl EventSource for FailingSource {
 
 #[test]
 fn engine_rejects_invalid_configuration_and_unknown_strategies() {
-    let mut empty = super::super::config("1");
+    let mut empty = super::config("1");
     empty.instruments.clear();
     assert!(BacktestEngine::new(empty).is_err());
 
-    let mut duplicate = super::super::config("1");
+    let mut duplicate = super::config("1");
     duplicate.instruments.push(duplicate.instruments[0].clone());
     assert!(BacktestEngine::new(duplicate).is_err());
 
-    let mut zero_limit = super::super::config("1");
+    let mut zero_limit = super::config("1");
     zero_limit.replay.pending_trade_pair_limit = 0;
     assert!(BacktestEngine::new(zero_limit).is_err());
 
-    let mut invalid_strategy = super::super::config("1");
+    let mut invalid_strategy = super::config("1");
     invalid_strategy.strategies.push(StrategySpec {
         kind: "unknown".into(),
         after_events: 1,
@@ -37,28 +37,28 @@ fn engine_rejects_invalid_configuration_and_unknown_strategies() {
 
 #[test]
 fn engine_validates_instrument_sequence_timestamp_and_trade_fields() {
-    let mut engine = BacktestEngine::new(super::super::config("100")).unwrap();
-    let unknown = super::super::event(1, "Y", Side::Buy, 1, OrderAction::Add, "1", 1, None);
+    let mut engine = BacktestEngine::new(super::config("100")).unwrap();
+    let unknown = super::event(1, "Y", Side::Buy, 1, OrderAction::Add, "1", 1, None);
     assert!(matches!(
         engine.apply_event(unknown),
         Err(RunError::Book(_))
     ));
 
-    let first = super::super::event(1, "X", Side::Buy, 1, OrderAction::Add, "1", 2, None);
+    let first = super::event(1, "X", Side::Buy, 1, OrderAction::Add, "1", 2, None);
     engine.apply_event(first.clone()).unwrap();
     assert!(matches!(
         engine.apply_event(first),
         Err(RunError::Book(crate::BookError::Sequence))
     ));
 
-    let mut late = super::super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, Some(7));
+    let mut late = super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, Some(7));
     late.timestamp.micros_since_midnight = 0;
     assert_eq!(engine.apply_event(late), Err(RunError::Timestamp));
 
-    let missing_id = super::super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, None);
+    let missing_id = super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, None);
     assert_eq!(engine.apply_event(missing_id), Err(RunError::InvalidTrade));
     let mut missing_price =
-        super::super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, Some(7));
+        super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, Some(7));
     missing_price.trade_price = None;
     assert_eq!(
         engine.apply_event(missing_price),
@@ -68,32 +68,32 @@ fn engine_validates_instrument_sequence_timestamp_and_trade_fields() {
 
 #[test]
 fn engine_poisons_failed_runs_and_rejects_unmatched_pairs_and_feed_errors() {
-    let mut unmatched = BacktestEngine::new(super::super::config("100")).unwrap();
-    let open = super::super::event(1, "X", Side::Buy, 1, OrderAction::Add, "1", 1, None);
-    let event = super::super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, Some(8));
+    let mut unmatched = BacktestEngine::new(super::config("100")).unwrap();
+    let open = super::event(1, "X", Side::Buy, 1, OrderAction::Add, "1", 1, None);
+    let event = super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "1", 1, Some(8));
     assert_eq!(
-        unmatched.run(super::super::Source(vec![open, event])),
+        unmatched.run(super::Source(vec![open, event])),
         Err(RunError::UnmatchedTrade(1))
     );
     assert_eq!(
-        unmatched.run(super::super::Source(vec![])),
+        unmatched.run(super::Source(vec![])),
         Err(RunError::Poisoned)
     );
 
-    let mut failed_source = BacktestEngine::new(super::super::config("100")).unwrap();
+    let mut failed_source = BacktestEngine::new(super::config("100")).unwrap();
     assert_eq!(
         failed_source.run(FailingSource),
         Err(RunError::Feed(FeedError::from("source failed")))
     );
     assert_eq!(
-        failed_source.run(super::super::Source(vec![])),
+        failed_source.run(super::Source(vec![])),
         Err(RunError::Poisoned)
     );
 }
 
 #[test]
 fn strategy_execution_failure_is_returned_and_poisons_engine() {
-    let mut config = super::super::config("1");
+    let mut config = super::config("1");
     config.strategies.push(StrategySpec {
         kind: "once_after_events".into(),
         after_events: 1,
@@ -103,23 +103,23 @@ fn strategy_execution_failure_is_returned_and_poisons_engine() {
     });
     let mut engine = BacktestEngine::new(config).unwrap();
     engine.set_fail_on_rejection(true).unwrap();
-    let event = super::super::event(1, "X", Side::Sell, 1, OrderAction::Add, "10", 1, None);
+    let event = super::event(1, "X", Side::Sell, 1, OrderAction::Add, "10", 1, None);
 
     assert_eq!(
-        engine.run(super::super::Source(vec![event])),
+        engine.run(super::Source(vec![event])),
         Err(RunError::Execution(crate::ExecutionError::InsufficientCash))
     );
     assert_eq!(
-        engine.run(super::super::Source(vec![])),
+        engine.run(super::Source(vec![])),
         Err(RunError::Poisoned)
     );
 }
 
 #[test]
 fn pending_trade_limit_and_mismatched_pairs_fail_without_advancing_the_boundary() {
-    use super::super::event;
+    use super::event;
     use crate::{BookError, ExecutionError, MarketOrder};
-    let mut cfg = super::super::config("100");
+    let mut cfg = super::config("100");
     cfg.replay.pending_trade_pair_limit = 1;
     let mut engine = BacktestEngine::new(cfg).unwrap();
     let x = InstrumentId("X".into());
@@ -182,7 +182,7 @@ fn pending_trade_limit_and_mismatched_pairs_fail_without_advancing_the_boundary(
 
 #[test]
 fn rejection_policy_is_fixed_before_the_first_observation() {
-    let mut cfg = super::super::config("1");
+    let mut cfg = super::config("1");
     cfg.strategies.push(StrategySpec {
         kind: "once_after_events".into(),
         after_events: 1,
@@ -192,8 +192,8 @@ fn rejection_policy_is_fixed_before_the_first_observation() {
     });
     let mut engine = BacktestEngine::new(cfg).unwrap();
     assert!(!engine.fail_on_rejection());
-    let event = super::super::event(1, "X", Side::Sell, 1, OrderAction::Add, "10", 1, None);
-    let report = engine.run(super::super::Source(vec![event])).unwrap();
+    let event = super::event(1, "X", Side::Sell, 1, OrderAction::Add, "10", 1, None);
+    let report = engine.run(super::Source(vec![event])).unwrap();
     assert!(report.executions.is_empty());
     assert_eq!(report.final_cash_rub.to_string(), "1");
     assert_eq!(engine.stats().rejected, 1);

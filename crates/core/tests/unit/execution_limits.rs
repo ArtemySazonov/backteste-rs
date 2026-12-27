@@ -1,4 +1,4 @@
-use super::super::{config, dec, event};
+use super::{config, dec, event};
 use crate::{
     BacktestEngine, Decimal, ExecutionError, InstrumentId, MarketOrder, OrderAction, Side,
 };

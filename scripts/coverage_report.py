@@ -42,7 +42,12 @@ def export(run, report, sources):
         args.extend(["-object", binary])
     args.extend(["-sources", *sorted(sources)])
     llvm = tools / "llvm-cov"
-    subprocess.run([llvm, "report", *args], check=True)
+    check = subprocess.run(
+        [llvm, "report", "-dump", *args], stderr=subprocess.PIPE, text=True, check=True
+    )
+    for message in check.stderr.splitlines():
+        if "mismatch" in message.lower():
+            print("PROFILE", message)
     lcov = report / "workspace.lcov"
     with lcov.open("w") as stream:
         subprocess.run([llvm, "export", "-format=lcov", *args], stdout=stream, check=True)

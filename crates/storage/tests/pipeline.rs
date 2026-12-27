@@ -174,7 +174,13 @@ fn continuing_replay_and_state_loading_fail_closed_on_late_corruption() {
     let paths = [source(root.path())];
     let output = root.path().join("fork.parquet");
     let history = AlternativeHistory::continuing(
-        &paths, DATE, CUTOFF, &[instrument()], &output, ReplayConfig::default(), 8,
+        &paths,
+        DATE,
+        CUTOFF,
+        &[instrument()],
+        &output,
+        ReplayConfig::default(),
+        8,
     )
     .unwrap();
     assert_eq!(history.finish().unwrap(), 2);
@@ -183,12 +189,21 @@ fn continuing_replay_and_state_loading_fail_closed_on_late_corruption() {
     fs::write(&paths[0], invalid).unwrap();
     let mut engine = engine();
     let error = load_until(&mut engine, &paths, DATE, CUTOFF + 2000).unwrap_err();
-    assert!(error.contains("Overfill") && error.contains("remaining 2"), "{error}");
+    assert!(
+        error.contains("Overfill") && error.contains("remaining 2"),
+        "{error}"
+    );
     assert!(engine.snapshot(&instrument().id).is_none());
     let saved = fs::read(&output).unwrap();
     let second = root.path().join("corrupt.parquet");
     let history = AlternativeHistory::continuing(
-        &paths, DATE, CUTOFF, &[instrument()], &second, ReplayConfig::default(), 8,
+        &paths,
+        DATE,
+        CUTOFF,
+        &[instrument()],
+        &second,
+        ReplayConfig::default(),
+        8,
     )
     .unwrap();
     assert!(history.finish().unwrap_err().contains("Overfill"));

@@ -24,10 +24,12 @@ fn one_row_consumer_must_hit_the_requested_boundary_and_the_declared_size() {
         Ok(())
     }
     let header = "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n";
-    let rows = format!("{header}1,X,B,100000000,1,1,10,1,,\n2,X,B,100000001,2,1,11,1,,\n");
+    let first = format!("{header}1,X,B,100000000,1,1,10,1,,\n");
+    let rows = format!("{first}2,X,B,100000001,2,1,11,1,,\n");
     let declared = rows.len() as u64;
     let cutoff = Some(36_000_000_000);
     let read = |s: &str, size, until| replay_reader(s.as_bytes(), size, until, one);
+    assert_eq!(read(&first, first.len() as u64, None), Ok(()));
     assert_eq!(read(&rows, declared, cutoff), Ok(()));
     let early = read(&rows, declared, None).unwrap_err();
     assert!(early.contains("stopped before EOF"), "{early}");

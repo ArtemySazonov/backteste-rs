@@ -182,6 +182,7 @@ def test_feature_and_replay_selection_must_agree(log, tmp_path):
         bt.calculate_features([log], bt.FeatureConfig([("Y", 2, 0)]), output)
     assert not output.exists()
 
+
 def test_strategy_templates_and_lazy_executions_are_independent_across_engines(log):
     plan = bt.Strategy("once_after_events", 1, "X", "buy", 2)
     config = bt.BacktestConfig(INSTRUMENTS, "100", observation="each_record", strategies=[plan])
@@ -191,3 +192,30 @@ def test_strategy_templates_and_lazy_executions_are_independent_across_engines(l
         assert [(fill.price, fill.quantity) for fill in first[0].fills] == [("10", 2)]
         first.clear()
         assert report.executions[0].executed_volume == 2
+
+
+def test_sparse_export_emits_only_the_second_observation(log, tmp_path):
+    import pyarrow.parquet as pq
+
+    output = tmp_path / "sampled"
+    features = bt.FeatureConfig(INSTRUMENTS, features=["top_of_book"], every=2)
+    report = bt.calculate_features([log], features, output)
+    assert (report.event_count, report.feature_count) == (2, 1)
+    assert pq.read_table(output / "features", columns=["seq"])["seq"].to_pylist() == [2]
+
+
+def test_fatal_sweep_overflow_cannot_be_recorded_as_a_risk_rejection(log, tmp_path):
+    log.write_text(log.read_text().replace(",10,3,", f",{2**127 - 1},3,"))
+    before = log.read_bytes()
+    output = tmp_path / "overflow"
+    config = bt.BacktestConfig(
+        INSTRUMENTS,
+        "100",
+        observation="each_record",
+        strategies=[bt.Strategy("once_after_events", 1, "X", "buy", 3)],
+    )
+    engine = bt.BacktestEngine(config)
+    with pytest.raises(RuntimeError, match="Overflow"):
+        engine.run_archives([log], output)
+    assert not output.exists()
+    assert log.read_bytes() == before

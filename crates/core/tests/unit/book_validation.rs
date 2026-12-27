@@ -4,24 +4,24 @@ use crate::{BookCompleteness, BookError, EventSeq, OrderAction, Side, TradeId};
 #[test]
 fn book_rejects_invalid_sequence_duplicate_orders_and_overfills() {
     let mut book = Book::default();
-    let add = super::super::event(1, "X", Side::Buy, 1, OrderAction::Add, "10", 2, None);
+    let add = super::event(1, "X", Side::Buy, 1, OrderAction::Add, "10", 2, None);
     book.apply(&add).unwrap();
     let before = book.snapshot(add.instrument.clone(), BookCompleteness::FromFileStart);
     assert_eq!(book.apply(&add), Err(BookError::Sequence));
 
-    let duplicate = super::super::event(2, "X", Side::Buy, 1, OrderAction::Add, "10", 1, None);
+    let duplicate = super::event(2, "X", Side::Buy, 1, OrderAction::Add, "10", 1, None);
     assert_eq!(book.apply(&duplicate), Err(BookError::ConflictingAdd));
 
     let wrong_side =
-        super::super::event(2, "X", Side::Sell, 1, OrderAction::Trade, "10", 1, Some(4));
+        super::event(2, "X", Side::Sell, 1, OrderAction::Trade, "10", 1, Some(4));
     assert_eq!(book.apply(&wrong_side), Err(BookError::UnknownOrder));
     let partial_cancel =
-        super::super::event(2, "X", Side::Buy, 1, OrderAction::Cancel, "10", 1, None);
+        super::event(2, "X", Side::Buy, 1, OrderAction::Cancel, "10", 1, None);
     assert_eq!(book.apply(&partial_cancel), Err(BookError::Overfill));
-    let overfill = super::super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "10", 3, Some(4));
+    let overfill = super::event(2, "X", Side::Buy, 1, OrderAction::Trade, "10", 3, Some(4));
     assert_eq!(book.apply(&overfill), Err(BookError::Overfill));
 
-    let mut invalid = super::super::event(2, "X", Side::Buy, 2, OrderAction::Add, "9", 0, None);
+    let mut invalid = super::event(2, "X", Side::Buy, 2, OrderAction::Add, "9", 0, None);
     assert_eq!(book.apply(&invalid), Err(BookError::InvalidEvent));
     invalid.volume = 1;
     invalid.trade_id = Some(TradeId(8));
@@ -36,9 +36,9 @@ fn book_rejects_invalid_sequence_duplicate_orders_and_overfills() {
 fn book_validates_both_sides_and_orders_snapshot_levels_by_price() {
     let mut book = Book::default();
     for event in [
-        super::super::event(1, "X", Side::Buy, 1, OrderAction::Add, "9", 2, None),
-        super::super::event(2, "X", Side::Buy, 2, OrderAction::Add, "10", 3, None),
-        super::super::event(3, "X", Side::Sell, 3, OrderAction::Add, "12", 4, None),
+        super::event(1, "X", Side::Buy, 1, OrderAction::Add, "9", 2, None),
+        super::event(2, "X", Side::Buy, 2, OrderAction::Add, "10", 3, None),
+        super::event(3, "X", Side::Sell, 3, OrderAction::Add, "12", 4, None),
     ] {
         book.apply(&event).unwrap();
     }
@@ -59,7 +59,7 @@ fn book_validates_both_sides_and_orders_snapshot_levels_by_price() {
 
     let mut overflow_book = Book::default();
     overflow_book
-        .apply(&super::super::event(
+        .apply(&super::event(
             1,
             "X",
             Side::Buy,
@@ -70,6 +70,6 @@ fn book_validates_both_sides_and_orders_snapshot_levels_by_price() {
             None,
         ))
         .unwrap();
-    let overflow = super::super::event(2, "X", Side::Buy, 5, OrderAction::Add, "10", 1, None);
+    let overflow = super::event(2, "X", Side::Buy, 5, OrderAction::Add, "10", 1, None);
     assert_eq!(overflow_book.apply(&overflow), Err(BookError::Overflow));
 }

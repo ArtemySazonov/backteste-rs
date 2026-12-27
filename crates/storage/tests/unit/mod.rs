@@ -262,7 +262,12 @@ fn quote_only_orders_export_just_the_request_volume_and_vwap() {
     };
     let price = "10.1".parse().unwrap();
     let report = ExecutionReport {
-        fills: vec![Fill { price, quantity: 2, fee: Decimal::default(), impact: Decimal::default() }],
+        fills: vec![Fill {
+            price,
+            quantity: 2,
+            fee: Decimal::default(),
+            impact: Decimal::default(),
+        }],
         vwap: Some(price),
         remainder: 1,
         fees: Decimal::default(),
@@ -273,8 +278,12 @@ fn quote_only_orders_export_just_the_request_volume_and_vwap() {
     let rows = read(&path, "orders", "20240201");
     assert_eq!(strings(&rows, "side").value(0), "sell");
     assert_eq!(strings(&rows, "vwap").value(0), "10.1");
-    let volumes = rows.column_by_name("executed_volume").unwrap()
-        .as_any().downcast_ref::<UInt64Array>().unwrap();
+    let volumes = rows
+        .column_by_name("executed_volume")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<UInt64Array>()
+        .unwrap();
     assert_eq!(volumes.value(0), 2);
     assert!(rows.column_by_name("fees").is_none());
     assert!(!path.join("fills").exists());

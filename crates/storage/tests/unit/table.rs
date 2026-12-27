@@ -36,7 +36,7 @@ fn reserved_and_duplicate_column_names_fail_before_file_creation() {
     for field in ["", "date", "seq"] {
         let mut table = Table::new("custom", 1);
         table.start_day(root.path(), DATE).unwrap();
-        let error = table.push(1, 0, None, [(field, UInt(1))]).unwrap_err();
+        let error = table.push(1, 0, None, vec![(field, UInt(1))]).unwrap_err();
         assert!(error.contains("invalid column"), "{error}");
         assert!(!table.path.exists());
     }
@@ -90,7 +90,11 @@ fn an_unsupported_analytics_type_is_rejected_before_opening_a_writer() {
     let mut transform = |batch: RecordBatch| {
         let data = arrow_array::BinaryArray::from(vec![b"data".as_slice()]);
         let mut fields = batch.schema().fields().to_vec();
-        fields.push(Arc::new(arrow_schema::Field::new("bytes", DataType::Binary, false)));
+        fields.push(Arc::new(arrow_schema::Field::new(
+            "bytes",
+            DataType::Binary,
+            false,
+        )));
         let mut columns = batch.columns().to_vec();
         columns.push(Arc::new(data));
         let schema = Arc::new(arrow_schema::Schema::new(fields));
@@ -100,6 +104,9 @@ fn an_unsupported_analytics_type_is_rejected_before_opening_a_writer() {
     table.start_day(dir.path(), DATE).unwrap();
     table.transform = Some(&mut transform);
     let error = table.push(1, 1, None, [("value", UInt(1))]).unwrap_err();
-    assert!(error.contains("unsupported result type for bytes"), "{error}");
+    assert!(
+        error.contains("unsupported result type for bytes"),
+        "{error}"
+    );
     assert!(!table.path.exists());
 }

@@ -38,7 +38,10 @@ fn rejected_events_leave_no_postings_and_do_not_reserve_ids() {
 #[test]
 fn checkpoint_replay_rejects_duplicate_events_and_forged_balances() {
     let checkpoint = serde_json::to_value(funded()).unwrap();
-    assert_eq!(serde_json::from_value::<Ledger>(checkpoint.clone()).unwrap(), funded());
+    assert_eq!(
+        serde_json::from_value::<Ledger>(checkpoint.clone()).unwrap(),
+        funded()
+    );
     let mut duplicate = checkpoint.clone();
     let entries = duplicate["journal"].as_array_mut().unwrap();
     entries.push(entries[0].clone());

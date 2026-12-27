@@ -91,9 +91,7 @@ fn headers_and_end_of_file_are_unambiguous() {
         "",
         "NO,SEC,X,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n",
     ] {
-        let error = MoexEventSource::from_reader(header.as_bytes())
-            .err()
-            .unwrap();
+        let error = reader(header.as_bytes()).err().unwrap();
         assert!(error.contains("line 1: header: expected"), "{error}");
     }
     let mut empty = source("\n\r\n");

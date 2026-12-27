@@ -103,8 +103,10 @@ fn imbalance_does_not_sell_more_than_inventory_and_allows_stateless_quotes() {
     let id = InstrumentId("X".into());
     let book = crate::tests::book_of("X", &[("9", 1)], &[("10", 4)]);
     let books = HashMap::from([(id.clone(), book)]);
-    for (held, quote_only, expected) in [(0, false, None), (2, false, Some(2)), (0, true, Some(3))] {
-        let mut strategy = ImbalanceStrategy::new(id.clone(), 1, "0.5".parse().unwrap(), 3).unwrap();
+    for (held, quote_only, expected) in [(0, false, None), (2, false, Some(2)), (0, true, Some(3))]
+    {
+        let mut strategy =
+            ImbalanceStrategy::new(id.clone(), 1, "0.5".parse().unwrap(), 3).unwrap();
         let positions = HashMap::from([(id.clone(), held)]);
         let mut view = Observation {
             session: 1,
@@ -117,7 +119,10 @@ fn imbalance_does_not_sell_more_than_inventory_and_allows_stateless_quotes() {
             micros: 1,
         };
         let request = strategy.decide(&view).unwrap();
-        assert_eq!(request.map(|r| (r.order.side, r.order.quantity)), expected.map(|n| (Side::Sell, n)));
+        assert_eq!(
+            request.map(|r| (r.order.side, r.order.quantity)),
+            expected.map(|n| (Side::Sell, n))
+        );
         assert!(strategy.decide(&view).unwrap().is_none());
         let empty = HashMap::from([(id.clone(), crate::Book::default())]);
         view.books = &empty;

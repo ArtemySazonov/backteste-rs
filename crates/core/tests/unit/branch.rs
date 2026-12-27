@@ -132,10 +132,10 @@ fn prefix_checks_invalid_rows_and_skips_unselected_symbols() {
     assert_eq!(branch.event_count(), 1);
     assert!(branch.book(&InstrumentId("Y".into())).is_err());
     assert!(branch.submit(&buy("Y", 1), discard).is_err());
-    let mut branch = scenario(vec![], 1);
-    assert!(branch
-        .advance(&mut Source(vec![]), OPEN, discard)
-        .is_err());
+    let mut branch = scenario(vec![ask(1, "X")], 1);
+    branch.submit(&buy("X", 1), discard).unwrap();
+    assert_eq!(branch.event_count(), 4);
+    assert!(branch.advance(&mut Source(vec![]), OPEN, discard).is_err());
 }
 
 #[test]
@@ -158,10 +158,13 @@ fn continuation_advances_source_time_before_accepting_instructions() {
     let mut rows = Source(vec![ask(2, "Y"), ask(3, "X")]);
     scenario.advance(&mut rows, OPEN, discard).unwrap();
     assert_eq!(scenario.event_count(), 1);
+    let mut regressing = load();
+    regressing.advance(&mut Source(vec![]), OPEN, discard).unwrap();
+    let error = regressing.advance(&mut Source(vec![]), OPEN - 1, discard).unwrap_err();
+    assert!(error.contains("decreasing scenario time"));
+    assert!(regressing.finish().is_err());
     let mut stale = Source(vec![ask(4, "X")]);
-    let error = scenario
-        .advance(&mut stale, OPEN + 1, discard)
-        .unwrap_err();
+    let error = scenario.advance(&mut stale, OPEN + 1, discard).unwrap_err();
     assert!(error.contains("outside replay window"));
 }
 
@@ -205,8 +208,14 @@ fn continuation_rejects_a_reader_that_would_drop_the_first_future_add() {
         1,
         None,
     )]);
-    let result =
-        HistoryBranch::load_continuing(&mut unbounded, &cfg.instruments, 0, cfg.replay, 10, discard);
+    let result = HistoryBranch::load_continuing(
+        &mut unbounded,
+        &cfg.instruments,
+        0,
+        cfg.replay,
+        10,
+        discard,
+    );
     assert!(matches!(result, Err(e) if e.contains("past prefix cutoff")));
 }
 
@@ -290,9 +299,16 @@ fn continuation_cannot_publish_half_a_match_after_a_sink_failure() {
 #[test]
 fn the_same_validation_applies_to_prefixes_and_continuations() {
     let cfg = config("0");
-    let load = |rows, cutoff| HistoryBranch::load_continuing(
-        &mut Source(rows), &cfg.instruments, cutoff, cfg.replay.clone(), 20, discard,
-    );
+    let load = |rows, cutoff| {
+        HistoryBranch::load_continuing(
+            &mut Source(rows),
+            &cfg.instruments,
+            cutoff,
+            cfg.replay.clone(),
+            20,
+            discard,
+        )
+    };
     let error = load(vec![ask(7, "X"), ask(7, "X")], OPEN).err().unwrap();
     assert!(error.contains("must increase"));
     let error = load(vec![ask(7, "X"), ask(6, "X")], OPEN).err().unwrap();
@@ -318,14 +334,18 @@ fn source_trades_are_validated_but_do_not_remove_synthetic_replacements() {
         cfg.replay,
         20,
         discard,
-    ).unwrap();
+    )
+    .unwrap();
     branch.submit(&buy("X", 2), discard).unwrap();
     let replacement = Command {
         instrument: InstrumentId("X".into()),
         micros: OPEN,
         side: Side::Sell,
         order_id: OrderId(1),
-        action: CommandAction::Limit { price: dec("11"), quantity: 3 },
+        action: CommandAction::Limit {
+            price: dec("11"),
+            quantity: 3,
+        },
     };
     branch.submit(&replacement, discard).unwrap();
     let mut rows = vec![
@@ -341,7 +361,9 @@ fn source_trades_are_validated_but_do_not_remove_synthetic_replacements() {
     for row in &mut rows {
         row.timestamp.micros_since_midnight += 1;
     }
-    branch.advance(&mut Source(rows), OPEN + 1, discard).unwrap();
+    branch
+        .advance(&mut Source(rows), OPEN + 1, discard)
+        .unwrap();
     branch.finish().unwrap();
     assert_eq!(branch.skipped_cancels(), 1);
     let book = branch.book(&replacement.instrument).unwrap();
