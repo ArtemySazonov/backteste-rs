@@ -1,4 +1,4 @@
-# Incremental Rust API in 0.2.0
+# Incremental Rust API
 
 The core exports the types below from `backteste_rs_core`. Existing Python calls and the historical RUB paper account keep their previous behavior. The new Rust interfaces run without Python callbacks, broker connections or order routing. Use separate instances per run and per live account.
 

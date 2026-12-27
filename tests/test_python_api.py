@@ -6,7 +6,6 @@ from pathlib import Path
 
 import backteste_rs
 
-
 HEADER = "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n"
 
 
@@ -77,10 +76,15 @@ class PythonApiTests(unittest.TestCase):
         self.assertEqual(execution.fills[0].quantity, 1)
 
     def test_invalid_configuration_and_order_raise_value_error(self):
-        with self.assertRaisesRegex(ValueError, "side must be 'buy' or 'sell'"):
-            backteste_rs.MarketOrder("AAA", "hold", 1)
+        for side in ("hold", "BUY", ""):
+            with self.subTest(side=side), self.assertRaisesRegex(
+                ValueError, "side must be 'buy' or 'sell'"
+            ):
+                backteste_rs.MarketOrder("AAA", side, 1)
         with self.assertRaisesRegex(ValueError, "quantity must be positive"):
             backteste_rs.MarketOrder("AAA", "buy", 0)
+        with self.assertRaises(OverflowError):
+            backteste_rs.MarketOrder("AAA", "buy", -1)
         with self.assertRaisesRegex(ValueError, "invalid decimal"):
             backteste_rs.BacktestConfig([("AAA", 2, 0)], "not-money")
 

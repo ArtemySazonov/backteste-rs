@@ -19,7 +19,8 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
 cargo run --locked -p backteste-rs-core --example twap
 maturin develop --release --locked
-python -m unittest discover -s tests
+python -m pip install 'pytest>=8,<10'
+python -m pytest -q tests
 ```
 
 For book changes, compare ordered tree and ring results on the same input. Exercise cancellations, partial executions, large price jumps and failed updates. For changes to the hot path, report the hardware, workload and [benchmark](benchmarks/README.md) before and after the change. Include both normal and adverse cases.

@@ -6,6 +6,8 @@ Rust consumers can also use the [incremental L3 and L2, clocks and multi-asset l
 
 [Compose native strategies](docs/blocks.md) from reusable time schedules, exact volume signals, protective price limits and paper execution. The examples cover time-weighted average price (TWAP), an event trigger and a basic depth threshold.
 
+The [documentation index](docs/README.md) includes the Rust API, Python and MOEX ISS metadata, and the release checks.
+
 ## Get started
 
 Use stable Rust and a Python virtual environment. The extension has no required Python runtime dependencies. Install PyArrow for Python feature callbacks and to read the examples' output.
@@ -13,7 +15,7 @@ Use stable Rust and a Python virtual environment. The extension has no required 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install 'maturin>=1.5,<2' pyarrow numpy
+python -m pip install 'maturin>=1.9.4,<2' pyarrow numpy
 maturin develop --release --locked
 python examples/two_days.py
 ```
@@ -23,6 +25,8 @@ python examples/two_days.py
 ## Paper execution and alternative histories
 
 Paper backtests update cash, inventory and P&L and log VWAP and executed volume for each order. Two simultaneous orders see the same historical liquidity. Use `quote_only=True` in `BacktestConfig` for estimates without portfolio accounting or risk checks.
+
+Risk rejections normally appear in reports. Set `fail_on_rejection=True` in `BacktestConfig` to stop on the first rejected strategy order. Malformed input and arithmetic errors always stop replay.
 
 Use `engine.load_until(paths, date, cutoff)` to reconstruct one point in a session. To change liquidity in a separate scenario, pass `replay_future=True` to `AlternativeHistory`. Rust interleaves your commands with later historical adds and cancellations and computes fresh trades against the changed book. The result is a replayable Parquet order log. With the default `replay_future=False`, only your commands follow the cutoff.
 
@@ -110,5 +114,6 @@ The archive workflow stops on inconsistent selected orders, incomplete trades, r
 cargo fmt --all -- --check
 cargo test --workspace --locked
 cargo clippy --workspace --locked --all-targets -- -D warnings
-python -m unittest discover -s tests
+python -m pip install 'pytest>=8,<10'
+python -m pytest -q tests
 ```

@@ -1,9 +1,26 @@
 from os import PathLike
 from typing import Any, Callable, Optional, Sequence, Union
 
+__version__: str
+
 _Path = Union[str, PathLike[str]]
 _Instruments = Sequence[tuple[str, int, int]]
 _Transform = Callable[[Any], dict[str, Any]]  # pyarrow.RecordBatch -> new Arrow arrays
+
+class IssInstrumentMetadata:
+    engine: str
+    market: str
+    board: str
+    security: str
+    lot_size: int
+    minimum_tick: str
+    price_decimals: int
+    currency: str
+    retrieved_at: str
+    source_url: str
+    historical_limit: str
+    @staticmethod
+    def fetch(engine: str, market: str, board: str, security: str) -> IssInstrumentMetadata: ...
 
 class Strategy:
     kind: str
@@ -28,6 +45,8 @@ class Strategy:
     ) -> Strategy: ...
 
 class BacktestConfig:
+    iss_metadata: list[IssInstrumentMetadata]
+    fail_on_rejection: bool
     def __init__(
         self, instruments: _Instruments, starting_cash_rub: str,
         fee_rate: str = "0", impact_per_unit: str = "0",
@@ -37,6 +56,7 @@ class BacktestConfig:
         completed_trade_pair_limit: int = 1_000_000, max_live_orders: int = 5_000_000,
         *, quote_only: bool = False,
         ring_capacity: Optional[int] = None, ring_price_scale: Optional[int] = None,
+        iss_metadata: Sequence[IssInstrumentMetadata] = (), fail_on_rejection: bool = False,
     ) -> None: ...
 
 class FeatureConfig:

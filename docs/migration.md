@@ -1,8 +1,16 @@
 # Upgrading to 0.3.0
 
-The default book remains the tree. Rust callers constructing an `Observation` directly must supply `updated` and `session`. Existing native strategies inherit a no-op `on_execution` method. The new [TWAP example](blocks.md) is opt-in. The Python entry points remain compatible.
+The default book remains the tree. Rust callers constructing an `Observation` directly must supply `updated` and `session`. Existing native strategies inherit a no-op `on_execution` method. The new [TWAP example](blocks.md) is opt-in. Existing streaming calls retain their argument order.
 
 The Rust helpers `date_from_ymd` and `parse_session_date` return a `time::Date`. The first accepts numeric eight-digit ledger keys. The second requires exactly eight ASCII digits and preserves support for leading zeroes in four-digit years. Both use the Gregorian calendar. A valid date alone gives no information about trading hours or settlement.
+
+## Combining the streaming and development APIs
+
+The four crates and the Python distribution use version 0.3.0. Python builds use the locked PyO3 0.29 release. Use `backteste_rs.__version__` to check the installed extension. Older 0.1.0 wheels lack `FeatureConfig`, `calculate_features`, `OrderCommand` and `AlternativeHistory`.
+
+The optional [current ISS metadata](python.md#current-moex-iss-metadata) must be passed by keyword as `iss_metadata=[snapshot]`. The positional argument after `completed_trade_pair_limit` remains `max_live_orders`. The current metadata cannot change historical order sizes or prices.
+
+The default records strategy risk rejections in reports. For strict runs, use `BacktestConfig(..., fail_on_rejection=True)` or call `engine.set_fail_on_rejection(true)?` before the first observation in Rust. This preserves the development branch's abort behavior. Direct order submissions still return errors. Malformed input and unexpected execution failures always stop replay.
 
 ## Moving from plain replay to archives
 

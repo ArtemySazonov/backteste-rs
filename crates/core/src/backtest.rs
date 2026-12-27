@@ -43,6 +43,7 @@ pub struct BacktestEngine {
     replay: Replay,
     portfolio: Option<Portfolio>,
     quote_only: bool,
+    fail_on_rejection: bool,
     strategies: Vec<Box<dyn NativeStrategy>>,
     executions: Vec<ExecutionReport>,
     rejections: Vec<(u64, MarketOrder, ExecutionError)>,
@@ -105,6 +106,7 @@ impl BacktestEngine {
             replay,
             portfolio,
             quote_only: false,
+            fail_on_rejection: false,
             strategies: vec![],
             executions: vec![],
             rejections: vec![],
@@ -149,6 +151,20 @@ impl BacktestEngine {
     }
     pub fn max_live_orders(&self) -> usize {
         self.max_live_orders
+    }
+
+    /// Abort replay on the first strategy risk rejection. The default
+    /// records it and continues. Other execution errors always abort.
+    pub fn set_fail_on_rejection(&mut self, enabled: bool) -> Result<(), ConfigError> {
+        if self.sessions != 0 || self.stats.event_count != 0 || self.poisoned {
+            return Err(ConfigError("set the rejection policy before replay".into()));
+        }
+        self.fail_on_rejection = enabled;
+        Ok(())
+    }
+
+    pub fn fail_on_rejection(&self) -> bool {
+        self.fail_on_rejection
     }
     pub fn config(&self) -> &BacktestConfig {
         &self.config
@@ -318,6 +334,9 @@ impl BacktestEngine {
                     | ExecutionError::PositionLimit),
                 ) => {
                     self.stats.rejected += 1;
+                    if self.fail_on_rejection {
+                        return Err(RunError::Execution(error));
+                    }
                     if sink.is_none() {
                         self.rejections.push((seq, order, error))
                     }

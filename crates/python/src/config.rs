@@ -1,4 +1,5 @@
 use super::*;
+use crate::iss::IssInstrumentMetadataPy;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -59,6 +60,10 @@ pub(super) fn book_backend(
 pub struct BacktestConfigPy {
     config: BacktestConfig,
     quote_only: bool,
+    #[pyo3(get)]
+    fail_on_rejection: bool,
+    #[pyo3(get)]
+    iss_metadata: Vec<IssInstrumentMetadataPy>,
     max_live_orders: usize,
     strategies: Vec<Strategy>,
 }
@@ -67,7 +72,14 @@ pub struct BacktestConfigPy {
 impl BacktestConfigPy {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(instruments,starting_cash_rub,fee_rate="0",impact_per_unit="0",pending_trade_pair_limit=100000,max_execution_reports=1000000,max_position=1000000000,observation="completed_trade_pair",strategies=Vec::new(),completed_trade_pair_limit=1000000,max_live_orders=5000000,*,quote_only=false,ring_capacity=None,ring_price_scale=None))]
+    #[pyo3(signature=(
+        instruments, starting_cash_rub, fee_rate="0", impact_per_unit="0",
+        pending_trade_pair_limit=100000, max_execution_reports=1000000,
+        max_position=1000000000, observation="completed_trade_pair",
+        strategies=Vec::new(), completed_trade_pair_limit=1000000, max_live_orders=5000000,
+        *, quote_only=false, ring_capacity=None, ring_price_scale=None,
+        iss_metadata=Vec::new(), fail_on_rejection=false
+    ))]
     fn new(
         instruments: Instruments,
         starting_cash_rub: &str,
@@ -83,6 +95,8 @@ impl BacktestConfigPy {
         quote_only: bool,
         ring_capacity: Option<usize>,
         ring_price_scale: Option<u32>,
+        iss_metadata: Vec<IssInstrumentMetadataPy>,
+        fail_on_rejection: bool,
     ) -> PyResult<Self> {
         let instruments = instruments_from(&instruments)?;
         if pending_trade_pair_limit == 0
@@ -96,6 +110,13 @@ impl BacktestConfigPy {
         for s in &strategies {
             if !instruments.iter().any(|i| i.id.0 == s.instrument) {
                 return Err(invalid("strategy instrument is not configured"));
+            }
+        }
+        for metadata in &iss_metadata {
+            if !instruments.iter().any(|i| i.id.0 == metadata.security) {
+                return Err(invalid(
+                    "ISS metadata security must match a configured instrument",
+                ));
             }
         }
         let observation = match observation {
@@ -134,6 +155,8 @@ impl BacktestConfigPy {
         Ok(Self {
             max_live_orders,
             quote_only,
+            fail_on_rejection,
+            iss_metadata,
             config: BacktestConfig {
                 instruments,
                 starting_cash_rub,
@@ -155,6 +178,9 @@ impl BacktestConfigPy {
         .map_err(|e| invalid(e.0))?;
         engine
             .set_max_live_orders(self.max_live_orders)
+            .map_err(|e| invalid(e.0))?;
+        engine
+            .set_fail_on_rejection(self.fail_on_rejection)
             .map_err(|e| invalid(e.0))?;
         let specs = self
             .strategies

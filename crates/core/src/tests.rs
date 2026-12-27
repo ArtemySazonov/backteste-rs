@@ -1,4 +1,6 @@
 use super::*;
+mod coverage;
+mod decimal_invariants;
 fn dec(text: &str) -> Decimal {
     text.parse().unwrap()
 }

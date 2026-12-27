@@ -1,6 +1,7 @@
 //! Thin PyO3 layer. Python only enters the analysis path for explicit batch transforms.
 mod config;
 mod history;
+mod iss;
 mod reports;
 mod strategy;
 use strategy::Strategy;
@@ -293,6 +294,8 @@ impl BacktestEnginePy {
 
 #[pymodule]
 fn backteste_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    module.add_class::<iss::IssInstrumentMetadataPy>()?;
     module.add_class::<history::HistoryPy>()?;
     module.add_class::<history::CommandPy>()?;
     module.add_class::<Strategy>()?;
