@@ -81,8 +81,9 @@ impl Strategy {
     }
 
     /// Divide a parent into whole lots across [start, end) exchange time.
-    /// Use 9 or 12 digit MOEX timestamps. Missed windows expire. A new
-    /// parent is started each additional session only with repeat_daily.
+    /// Use 9 or 12 digit MOEX timestamps. Only the exclusive end accepts
+    /// 240000000 or 240000000000. Missed windows expire. A new parent is
+    /// started each additional session only with repeat_daily.
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature=(instrument,side,quantity,*,start,end,slices,lot_size=1,limit_price=None,repeat_daily=false))]
@@ -99,7 +100,10 @@ impl Strategy {
     ) -> PyResult<Self> {
         let schedule = TwapSchedule::new(
             history::micros(start)?,
-            history::micros(end)?,
+            match end {
+                "240000000" | "240000000000" => 86_400_000_000,
+                _ => history::micros(end)?,
+            },
             slices,
             quantity,
             lot_size,

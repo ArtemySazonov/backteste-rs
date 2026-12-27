@@ -100,11 +100,32 @@ class TwapTests(unittest.TestCase):
         )
         self.assertEqual([r["executed_volume"] for r in quotes], [5, 5])
 
+    def test_exclusive_midnight_can_include_the_last_exchange_microsecond(self):
+        self.source = self.root / "last.zip"
+        header = LOG.splitlines()[0]
+        with ZipFile(self.source, "x", ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "OrderLog20240422.txt",
+                header + "\n1,SBER,S,235959999998,1,1,100,100,,\n"
+                "2,SBER,B,235959999999,2,1,99,15,,\n",
+            )
+        for end in ("240000000", "240000000000"):
+            with self.subTest(end=end):
+                _, rows = self.simulate(
+                    end, parent(start="235959999999", end=end, slices=1)
+                )
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["micros"], 86_399_999_999)
+                self.assertEqual(rows[0]["executed_volume"], 70)
+
     def test_bad_orders_fail_at_configuration_time(self):
         for options in [
             {"start": "1234"},
             {"start": "100003000"},
             {"end": "250000000"},
+            {"start": "240000000", "end": "240000000000"},
+            {"end": "240000001"},
+            {"end": "240000000001"},
             {"quantity": 0},
             {"quantity": 69},
             {"slices": 8},

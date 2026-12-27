@@ -20,7 +20,7 @@ cfg = bt.BacktestConfig(
 )
 ```
 
-Input times use the [MOEX timestamp format](moex-format.md). The window includes the start and excludes the end. Missed windows, rejected children and unfilled quantities expire. A pause in observations cannot trigger a burst of catch-up trades. For example, with 70 units, a lot of 10 and three windows, the requests are 20, 20 and 30 units. If the second window is missed and the first fills only 11, a complete last child brings the total executed to 41 units.
+Input times use the [MOEX timestamp format](moex-format.md). The window includes the start and excludes the end. Use `end="240000000"` or `end="240000000000"` to include the last microsecond before midnight. The start and all event timestamps must fall inside the day. Missed windows, rejected children and unfilled quantities expire. A pause in observations cannot trigger a burst of catch-up trades. For example, with 70 units, a lot of 10 and three windows, the requests are 20, 20 and 30 units. If the second window is missed and the first fills only 11, a complete last child brings the total executed to 41 units.
 
 The parent applies to the **first input session** only. Explicit `repeat_daily=True` starts a new parent on each subsequent date. Cash and holdings still carry. Orders can remain partially filled, and risk checks can reject the full requested amount. Inspect `orders` for `quantity`, `executed_volume`, `vwap` and, in portfolio mode, `remainder` and `rejection`. There is no timer, closing auction, liquidity forecast or completion guarantee.
 
