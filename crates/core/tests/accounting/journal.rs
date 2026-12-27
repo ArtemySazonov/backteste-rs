@@ -25,9 +25,13 @@ fn rejected_events_leave_no_postings_and_do_not_reserve_ids() {
         assert_eq!(ledger, before);
     }
     assert!(ledger.deposit("RUB", d("0")).is_err());
-    assert!(ledger.record(" ", LedgerEvent::Settle { through: D2 }).is_err());
+    assert!(ledger
+        .record(" ", LedgerEvent::Settle { through: D2 })
+        .is_err());
     assert_eq!(ledger, before);
-    assert!(ledger.record("retry", LedgerEvent::Settle { through: D2 }).unwrap());
+    assert!(ledger
+        .record("retry", LedgerEvent::Settle { through: D2 })
+        .unwrap());
     assert_eq!(ledger.journal().len(), before.journal().len() + 1);
 }
 
@@ -77,7 +81,9 @@ fn position_and_delivery_overflow_roll_back_the_whole_transaction() {
     let mut ledger = funded();
     let stock = terms("S", Product::Equity);
     for quantity in [0, u64::MAX] {
-        assert!(ledger.book(&stock, &fill("short", Side::Sell, "1", quantity)).is_err());
+        assert!(ledger
+            .book(&stock, &fill("short", Side::Sell, "1", quantity))
+            .is_err());
     }
     ledger
         .book(&stock, &fill("short", Side::Sell, "1", i64::MAX as u64))
@@ -95,7 +101,9 @@ fn position_and_delivery_overflow_roll_back_the_whole_transaction() {
     offset.settlement_date = D1;
     ledger.book(&stock, &offset).unwrap();
     let before = ledger.clone();
-    let error = ledger.book(&stock, &fill("late", Side::Sell, "1", 2)).unwrap_err();
+    let error = ledger
+        .book(&stock, &fill("late", Side::Sell, "1", 2))
+        .unwrap_err();
     assert_eq!(error, "delivery overflow");
     assert_eq!(ledger, before);
 }

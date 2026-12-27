@@ -403,3 +403,6 @@ fn first_continuation_row_must_follow_physical_prefix_despite_sequence_gaps() {
         }
     }
 }
+
+#[path = "ring/atomic.rs"]
+mod atomic;

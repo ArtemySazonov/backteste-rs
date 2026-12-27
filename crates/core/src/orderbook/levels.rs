@@ -1,12 +1,12 @@
 //! Exact price-level totals, independent of order identity and FIFO queues.
 //! Both stores expose the same price-priority stream to the execution engine.
-use super::{ring::Ring, BookError, OrderBookBackend};
+use super::{ring::Ring, OrderBookBackend, Totals};
 use crate::{Decimal, Side};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub(super) enum Levels {
-    Tree(BTreeMap<Decimal, u64>),
+    Tree(BTreeMap<Decimal, Totals>),
     Ring(Box<Ring>),
 }
 
@@ -34,24 +34,24 @@ impl Levels {
         }
     }
 
-    pub fn add(&mut self, price: Decimal, volume: u64) -> Result<(), BookError> {
+    pub fn get(&self, price: Decimal) -> Option<Totals> {
         match self {
-            Self::Tree(tree) => increase(tree.entry(price).or_default(), volume),
-            Self::Ring(ring) => ring.add(price, volume),
+            Self::Tree(tree) => tree.get(&price).copied(),
+            Self::Ring(ring) => ring.get(price),
         }
     }
 
-    /// Return true when the final order at the level is gone.
-    pub fn reduce(&mut self, price: Decimal, volume: u64) -> Result<bool, BookError> {
+    /// Install a checked absolute value. No arithmetic or validation during commit.
+    pub fn set(&mut self, price: Decimal, totals: Totals) {
         match self {
-            Self::Tree(tree) => reduce_tree(tree, price, volume),
-            Self::Ring(ring) => ring.reduce(price, volume),
+            Self::Tree(tree) => set_tree(tree, price, totals),
+            Self::Ring(ring) => ring.set(price, totals),
         }
     }
 
     /// Bypass the iterator merge for an inside quote. Zero is reserved for
     /// historical market orders and never participates in execution.
-    pub fn best(&self, side: Side) -> Option<(Decimal, u64)> {
+    pub fn best(&self, side: Side) -> Option<(Decimal, Totals)> {
         let (tree, dense) = match self {
             Self::Tree(tree) => (tree, None),
             Self::Ring(ring) => (&ring.overflow, ring.best_resident()),
@@ -62,28 +62,28 @@ impl Levels {
                 .filter(|(price, _)| price.coefficient() > 0),
             Side::Sell => tree.iter().find(|(price, _)| price.coefficient() > 0),
         };
-        let Some((&price, &volume)) = sparse else {
+        let Some((&price, &totals)) = sparse else {
             return dense;
         };
         if dense.is_some_and(|(resident, _)| better(side, resident, price)) {
             dense
         } else {
-            Some((price, volume))
+            Some((price, totals))
         }
     }
 
-    pub fn iter(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
+    pub fn iter(&self, side: Side) -> impl Iterator<Item = (Decimal, Totals)> + '_ {
         let (tree, ring) = match self {
             Self::Tree(tree) => (tree, None),
             Self::Ring(ring) => (&ring.overflow, Some(ring.as_ref())),
         };
         let mut sparse = tree.iter();
         let mut sparse = std::iter::from_fn(move || {
-            let (&price, &volume) = match side {
+            let (&price, &totals) = match side {
                 Side::Buy => sparse.next_back(),
                 Side::Sell => sparse.next(),
             }?;
-            Some((price, volume))
+            Some((price, totals))
         })
         .peekable();
         let mut dense = ring.into_iter().flat_map(Ring::iter).peekable();
@@ -113,21 +113,10 @@ fn better(side: Side, a: Decimal, b: Decimal) -> bool {
     }
 }
 
-pub(super) fn increase(total: &mut u64, volume: u64) -> Result<(), BookError> {
-    *total = total.checked_add(volume).ok_or(BookError::Overflow)?;
-    Ok(())
-}
-
-pub(super) fn reduce_tree(
-    tree: &mut BTreeMap<Decimal, u64>,
-    price: Decimal,
-    volume: u64,
-) -> Result<bool, BookError> {
-    let total = tree.get_mut(&price).ok_or(BookError::UnknownOrder)?;
-    *total = total.checked_sub(volume).ok_or(BookError::Overfill)?;
-    let empty = *total == 0;
-    if empty {
+pub(super) fn set_tree(tree: &mut BTreeMap<Decimal, Totals>, price: Decimal, totals: Totals) {
+    if totals.visible == 0 {
         tree.remove(&price);
+    } else {
+        tree.insert(price, totals);
     }
-    Ok(empty)
 }

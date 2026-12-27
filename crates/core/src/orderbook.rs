@@ -2,6 +2,7 @@
 //! owns trade pairing. Paper execution only borrows historical depth.
 mod levels;
 mod ring;
+mod update;
 
 use crate::{
     ConfigError, Decimal, EventSeq, InstrumentId, OrderAction, OrderEvent, OrderId, Side,
@@ -9,7 +10,7 @@ use crate::{
 };
 use levels::Levels;
 use serde::{Deserialize, Serialize};
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::HashMap;
 
 /// Bounds resident memory across all instruments in one replay. Sparse
 /// levels and active orders are subject to the normal live order limit.
@@ -91,11 +92,27 @@ struct LiveOrder {
     volume: u64,
 }
 
+/// Quantity and order count are one value in either price store.
+#[derive(Clone, Copy, Default, Debug)]
+struct Totals {
+    visible: u64,
+    order_count: u64,
+}
+
+impl Totals {
+    fn level(self, price: Decimal) -> Level {
+        Level {
+            price,
+            visible: self.visible,
+            order_count: self.order_count,
+        }
+    }
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct Book {
     instrument: Option<InstrumentId>,
     orders: HashMap<(Side, OrderId), LiveOrder>,
-    counts: HashMap<(Side, Decimal), u64>,
     bids: Levels,
     asks: Levels,
     pub(crate) sequence: EventSeq,
@@ -143,121 +160,37 @@ impl Book {
         self.orders.len()
     }
 
-    /// Apply one historical row. Errors leave the book unchanged. A trade
-    /// reduces a single order. Pair validation belongs to the replay engine.
-    pub fn apply(&mut self, event: &OrderEvent) -> Result<(), BookError> {
-        if event.sequence <= self.sequence {
-            return Err(BookError::Sequence);
-        }
-        if event.volume == 0
-            || event.price.coefficient() < 0
-            || event.instrument.0.is_empty()
-            || self
-                .instrument
-                .as_ref()
-                .is_some_and(|id| id != &event.instrument)
-        {
-            return Err(BookError::InvalidEvent);
-        }
-        match (event.action, event.trade_id, event.trade_price) {
-            (OrderAction::Trade, Some(_), Some(price)) if price.coefficient() > 0 => {}
-            (OrderAction::Trade, _, _) => return Err(BookError::InvalidTrade),
-            (_, None, None) => {}
-            _ => return Err(BookError::InvalidEvent),
-        }
-
-        let levels = match event.side {
-            Side::Buy => &mut self.bids,
-            Side::Sell => &mut self.asks,
-        };
-        let key = (event.side, event.order_id);
-        let price_key = (event.side, event.price);
-        match event.action {
-            OrderAction::Add => {
-                let Entry::Vacant(slot) = self.orders.entry(key) else {
-                    return Err(BookError::ConflictingAdd);
-                };
-                levels.add(event.price, event.volume)?;
-                // Every order has positive volume, so count <= aggregate volume.
-                *self.counts.entry(price_key).or_default() += 1;
-                slot.insert(LiveOrder {
-                    price: event.price,
-                    volume: event.volume,
-                });
-            }
-            OrderAction::Cancel | OrderAction::Trade => {
-                let Entry::Occupied(mut slot) = self.orders.entry(key) else {
-                    return Err(BookError::UnknownOrder);
-                };
-                let order = slot.get_mut();
-                if event.volume > order.volume
-                    || (event.action == OrderAction::Cancel && event.volume != order.volume)
-                {
-                    return Err(BookError::Overfill);
-                }
-                if order.price != event.price {
-                    return Err(BookError::InvalidEvent);
-                }
-
-                let count = self
-                    .counts
-                    .get_mut(&price_key)
-                    .ok_or(BookError::UnknownOrder)?;
-                let empty = levels.reduce(event.price, event.volume)?;
-                order.volume -= event.volume;
-                if order.volume == 0 {
-                    slot.remove();
-                    *count -= 1;
-                }
-                if empty {
-                    self.counts.remove(&price_key);
-                }
-            }
-        }
-
-        if self.instrument.is_none() {
-            self.instrument = Some(event.instrument.clone());
-        }
-        self.sequence = event.sequence;
-        Ok(())
-    }
-
-    fn sorted_levels(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
+    fn side(&self, side: Side) -> &Levels {
         match side {
-            Side::Buy => self.bids.iter(side),
-            Side::Sell => self.asks.iter(side),
-        }
-    }
-
-    /// Best-first tradable prices and visible quantities. Like [`Book::levels`]
-    /// without looking up order counts. Zero-price entries stay in the ledger.
-    pub fn quotes(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
-        self.sorted_levels(side)
-            .filter(|(price, _)| price.coefficient() > 0)
-    }
-
-    fn level(&self, side: Side, price: Decimal, visible: u64) -> Level {
-        Level {
-            price,
-            visible,
-            order_count: self.counts[&(side, price)],
+            Side::Buy => &self.bids,
+            Side::Sell => &self.asks,
         }
     }
 
     /// Tradable quotes in price priority. Zero-price MOEX market orders
     /// remain in the historical ledger and snapshots only.
+    pub fn quotes(&self, side: Side) -> impl Iterator<Item = (Decimal, u64)> + '_ {
+        self.side(side)
+            .iter(side)
+            .filter(|(price, _)| price.coefficient() > 0)
+            .map(|(price, totals)| (price, totals.visible))
+    }
+
     pub fn levels(&self, side: Side) -> impl Iterator<Item = Level> + '_ {
-        self.quotes(side)
-            .map(move |(price, visible)| self.level(side, price, visible))
+        self.side(side)
+            .iter(side)
+            .filter(|(price, _)| price.coefficient() > 0)
+            .map(|(price, totals)| totals.level(price))
     }
 
     pub fn best_bid(&self) -> Option<Level> {
-        let (price, volume) = self.bids.best(Side::Buy)?;
-        Some(self.level(Side::Buy, price, volume))
+        let (price, totals) = self.bids.best(Side::Buy)?;
+        Some(totals.level(price))
     }
+
     pub fn best_ask(&self) -> Option<Level> {
-        let (price, volume) = self.asks.best(Side::Sell)?;
-        Some(self.level(Side::Sell, price, volume))
+        let (price, totals) = self.asks.best(Side::Sell)?;
+        Some(totals.level(price))
     }
 
     pub fn snapshot(&self, instrument: InstrumentId, complete: BookCompleteness) -> BookSnapshot {
@@ -271,9 +204,10 @@ impl Book {
         depth: usize,
     ) -> BookSnapshot {
         let take = |side| {
-            self.sorted_levels(side)
+            self.side(side)
+                .iter(side)
                 .take(depth)
-                .map(|(price, visible)| self.level(side, price, visible))
+                .map(|(price, totals)| totals.level(price))
                 .collect()
         };
         BookSnapshot {

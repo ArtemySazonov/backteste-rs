@@ -48,7 +48,9 @@ fn option_payoff_has_a_floor_and_rejects_bad_marks() {
 fn a_new_version_may_not_reprice_existing_margined_positions() {
     let mut ledger = funded();
     let mut future = terms("F", Product::Future { tick_value: d("1") });
-    ledger.book(&future, &fill("long", Side::Buy, "10", 2)).unwrap();
+    ledger
+        .book(&future, &fill("long", Side::Buy, "10", 2))
+        .unwrap();
     future.version += 1;
     future.tick_size = d("0.02");
     assert!(ledger.record("tick", LedgerEvent::Terms(future)).is_err());

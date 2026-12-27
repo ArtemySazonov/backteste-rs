@@ -11,7 +11,9 @@ fn reject(ledger: &mut Ledger, event: LedgerEvent, reason: &str) {
 fn corporate_actions_require_a_compatible_active_instrument() {
     let mut ledger = funded();
     let stock = terms("S", Product::Equity);
-    ledger.record("security", LedgerEvent::Terms(stock.clone())).unwrap();
+    ledger
+        .record("security", LedgerEvent::Terms(stock.clone()))
+        .unwrap();
     let cases = [
         (
             LedgerEvent::Redeem {
@@ -79,7 +81,9 @@ fn corporate_actions_require_a_compatible_active_instrument() {
 fn splits_reject_zero_ratios_and_unrepresentable_short_positions() {
     let mut ledger = funded();
     let stock = terms("S", Product::Equity);
-    ledger.book(&stock, &fill("borrowed", Side::Sell, "1", 1)).unwrap();
+    ledger
+        .book(&stock, &fill("borrowed", Side::Sell, "1", 1))
+        .unwrap();
     for (numerator, denominator, reason) in [
         (0, 1, "invalid split"),
         (1, 0, "invalid split"),
@@ -114,9 +118,13 @@ fn bond(nominal: &str, accrued: &str, version: u64) -> InstrumentTerms {
 fn accrued_coupon_updates_are_distinct_from_principal_repayments() {
     let mut ledger = funded();
     let initial = bond("1000", "0", 1);
-    ledger.book(&initial, &fill("bond", Side::Buy, "100", 3)).unwrap();
+    ledger
+        .book(&initial, &fill("bond", Side::Buy, "100", 3))
+        .unwrap();
     let updated = bond("1000", "1.25", 2);
-    ledger.record("accrued", LedgerEvent::Terms(updated.clone())).unwrap();
+    ledger
+        .record("accrued", LedgerEvent::Terms(updated.clone()))
+        .unwrap();
     assert_eq!(equity(&ledger, "B", "100"), d("10003.75"));
     for stale in [initial, bond("900", "0", 3)] {
         reject(&mut ledger, LedgerEvent::Terms(stale), "incompatible");
@@ -143,7 +151,9 @@ fn accrued_coupon_updates_are_distinct_from_principal_repayments() {
 fn exercise_cannot_drop_a_fractional_future_or_invent_an_underlying() {
     let mut ledger = funded();
     let call = option(OptionKind::Call, true);
-    ledger.book(&call, &fill("call", Side::Buy, "1", 1)).unwrap();
+    ledger
+        .book(&call, &fill("call", Side::Buy, "1", 1))
+        .unwrap();
     let exercise = |contracts, underlying| LedgerEvent::Exercise {
         instrument: "O".into(),
         contracts,
