@@ -283,11 +283,6 @@ impl BacktestEngine {
         Ok(completed)
     }
 
-    #[cfg(test)]
-    pub(crate) fn apply_event(&mut self, e: OrderEvent) -> Result<bool, RunError> {
-        self.apply(&e)
-    }
-
     fn observe(
         &mut self,
         updated: &InstrumentId,
@@ -531,3 +526,7 @@ impl BacktestEngine {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/backtest.rs"]
+mod tests;
