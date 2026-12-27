@@ -20,14 +20,20 @@ fn rejected_rows_do_not_advance_the_origin_boundary() {
     ] {
         let err = session.accept(&event, "generated").unwrap_err();
         assert!(err.contains(field), "{err}");
-        assert_eq!((session.seq, session.time, session.synthetic), (0, 0, false));
+        assert_eq!(
+            (session.seq, session.time, session.synthetic),
+            (0, 0, false)
+        );
     }
     session.accept(&add(1), "historical").unwrap();
     assert!(session.accept(&add(1), "generated").is_err());
     session.accept(&add(2), "historical").unwrap();
     session.accept(&add(3), "generated").unwrap();
     assert!(session.accept(&add(4), "historical").is_err());
-    assert_eq!((session.seq, session.time, session.synthetic), (3, CUTOFF, true));
+    assert_eq!(
+        (session.seq, session.time, session.synthetic),
+        (3, CUTOFF, true)
+    );
 }
 
 #[test]
@@ -73,7 +79,9 @@ fn a_cutoff_before_the_first_event_is_permanent_eof() {
     let mut writer = HistoryWriter::new(&path, DATE, CUTOFF).unwrap();
     writer.push(&add(1), "historical").unwrap();
     writer.finish().unwrap();
-    let mut reader = HistoryReader::open(&path).unwrap().through(Some(CUTOFF - 1));
+    let mut reader = HistoryReader::open(&path)
+        .unwrap()
+        .through(Some(CUTOFF - 1));
     assert_eq!(reader.next_event().unwrap(), None);
     assert_eq!(reader.next_event().unwrap(), None);
     assert_eq!(reader.rows, 0);
@@ -88,7 +96,10 @@ fn one_row() -> RecordBatch {
 #[test]
 fn required_fields_are_typed_and_non_null() {
     let batch = one_row();
-    let row = Row { batch: &batch, index: 0 };
+    let row = Row {
+        batch: &batch,
+        index: 0,
+    };
     assert_eq!(row.number(8).unwrap_err(), "null TRADENO");
     assert_eq!(row.number(1).unwrap_err(), "invalid type for SECCODE");
     assert!(row.decimal(1).unwrap_err().contains("invalid SECCODE"));
@@ -110,9 +121,33 @@ fn malformed_wire_values_fail_without_consuming_the_sequence() {
         let mut arrays = one_row().columns().to_vec();
         arrays[index] = column;
         let batch = RecordBatch::try_new(schema(), arrays).unwrap();
-        let row = Row { batch: &batch, index: 0 };
+        let row = Row {
+            batch: &batch,
+            index: 0,
+        };
         let error = row.decode(&mut session, add(1).timestamp).unwrap_err();
         assert!(error.contains(field), "{error}");
         assert_eq!(session.seq, 0);
     }
+}
+
+#[test]
+fn corrupted_column_data_does_not_pass_for_empty_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("corrupt.parquet");
+    let mut writer = HistoryWriter::new(&path, DATE, CUTOFF).unwrap();
+    writer.push(&add(1), "historical").unwrap();
+    writer.finish().unwrap();
+
+    // Preserve the footer so discovery reaches the actual record batch.
+    let mut bytes = fs::read(&path).unwrap();
+    let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap()).unwrap();
+    let (offset, length) = builder.metadata().row_group(0).column(0).byte_range();
+    let range = offset as usize..(offset + length) as usize;
+    bytes[range].fill(0);
+    drop(builder);
+    fs::write(&path, bytes).unwrap();
+    let error = HistoryReader::open(&path).err().unwrap();
+    assert!(error.contains("corrupt.parquet:"), "{error}");
+    assert!(!error.contains("empty history"), "{error}");
 }

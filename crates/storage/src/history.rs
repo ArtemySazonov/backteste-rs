@@ -358,7 +358,7 @@ pub struct HistoryReader {
     ended: bool,
 }
 
-fn parquet_error(error: parquet::errors::ParquetError) -> String {
+fn parquet_error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 

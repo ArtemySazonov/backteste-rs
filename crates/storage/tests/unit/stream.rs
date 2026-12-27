@@ -61,7 +61,10 @@ fn failed_worker_start_is_not_an_empty_session() {
     let (_tx, rx) = sync_channel(1);
     let error = std::io::Error::other("no threads available");
     let result = SessionStream::from_worker(rx, Err(error));
-    assert_eq!(result.err().unwrap(), "cannot start session reader: no threads available");
+    assert_eq!(
+        result.err().unwrap(),
+        "cannot start session reader: no threads available"
+    );
 }
 
 #[test]

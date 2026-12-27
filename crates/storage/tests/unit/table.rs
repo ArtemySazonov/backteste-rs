@@ -11,7 +11,10 @@ fn incomplete_or_changed_rows_are_not_written() {
         (vec![("value", Float(None))], "field type changed"),
         (vec![("different", UInt(1))], "expected column value"),
         (vec![], "missing result column"),
-        (vec![("value", UInt(1)), ("extra", UInt(2))], "extra result column"),
+        (
+            vec![("value", UInt(1)), ("extra", UInt(2))],
+            "extra result column",
+        ),
     ];
     for (fields, reason) in cases {
         let mut table = Table::new("quotes", 2);
@@ -60,12 +63,19 @@ fn rotation_preserves_rows_and_never_overwrites_a_part() {
         let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(path).unwrap()).unwrap();
         assert_eq!(reader.metadata().file_metadata().num_rows(), 1);
         let batch = reader.build().unwrap().next().unwrap().unwrap();
-        let ids = batch.column(0).as_any().downcast_ref::<arrow_array::UInt64Array>().unwrap();
+        let ids = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<arrow_array::UInt64Array>()
+            .unwrap();
         assert_eq!(ids.value(0), seq);
     }
     let next = table.path.join("part-00002.parquet");
     fs::write(&next, b"preserve").unwrap();
     table.push(3, 0, None, row).unwrap();
-    assert!(table.finish_day().unwrap_err().contains("part-00002.parquet"));
+    assert!(table
+        .finish_day()
+        .unwrap_err()
+        .contains("part-00002.parquet"));
     assert_eq!(fs::read(next).unwrap(), b"preserve");
 }

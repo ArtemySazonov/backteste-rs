@@ -68,13 +68,19 @@ fn the_summary_records_the_native_plan_and_paper_fills_preserve_market_depth() {
     assert_eq!(summary.stats.event_count, 2);
     assert_eq!(summary.stats.executed, 1);
     assert_eq!(summary.metrics.unwrap().cash, "900".parse().unwrap());
-    assert_eq!(engine.snapshot(&instrument().id).unwrap().asks[0].visible, 2);
+    assert_eq!(
+        engine.snapshot(&instrument().id).unwrap().asks[0].visible,
+        2
+    );
     let bytes = fs::read(output.join("summary.json")).unwrap();
     let report: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(report["config"]["strategies"], json!([{
-        "kind": "once_after_events", "instrument": "AAA", "side": "Buy",
-        "quantity": 1, "after_events": 1
-    }]));
+    assert_eq!(
+        report["config"]["strategies"],
+        json!([{
+            "kind": "once_after_events", "instrument": "AAA", "side": "Buy",
+            "quantity": 1, "after_events": 1
+        }])
+    );
     let error = run_archives(&mut engine, job(), None).err().unwrap();
     assert!(error.contains("fresh engine"));
     assert_eq!(fs::read(output.join("summary.json")).unwrap(), bytes);
@@ -86,7 +92,13 @@ fn inclusive_prefix_can_be_reopened_but_a_different_session_cannot_replace_it() 
     let paths = [source(root.path())];
     let output = root.path().join("prefix.parquet");
     let history = AlternativeHistory::new(
-        &paths, DATE, CUTOFF, &[instrument()], &output, ReplayConfig::default(), 8,
+        &paths,
+        DATE,
+        CUTOFF,
+        &[instrument()],
+        &output,
+        ReplayConfig::default(),
+        8,
     )
     .unwrap();
     assert_eq!(history.finish().unwrap(), 1);
@@ -102,7 +114,13 @@ fn inclusive_prefix_can_be_reopened_but_a_different_session_cannot_replace_it() 
     fs::write(&other_path, LOG).unwrap();
     fs::remove_file(&output).unwrap();
     AlternativeHistory::new(
-        &[other_path], tomorrow, CUTOFF, &[instrument()], &output, ReplayConfig::default(), 8,
+        &[other_path],
+        tomorrow,
+        CUTOFF,
+        &[instrument()],
+        &output,
+        ReplayConfig::default(),
+        8,
     )
     .unwrap()
     .finish()
@@ -122,7 +140,13 @@ fn a_bad_prefix_cannot_be_published_as_a_continuing_history() {
     fs::write(&paths[0], "invalid header\n").unwrap();
     let output = root.path().join("fork.parquet");
     let error = AlternativeHistory::continuing(
-        &paths, DATE, CUTOFF, &[instrument()], &output, ReplayConfig::default(), 8,
+        &paths,
+        DATE,
+        CUTOFF,
+        &[instrument()],
+        &output,
+        ReplayConfig::default(),
+        8,
     )
     .err()
     .unwrap();
