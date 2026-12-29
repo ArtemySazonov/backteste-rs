@@ -413,3 +413,34 @@ fn partial_sales_allocate_all_basis_on_final_close_and_are_settlement_neutral() 
     l.settle(D2).unwrap();
     assert_eq!(l.cash("RUB"), d("10010"));
 }
+
+#[test]
+fn broker_margin_is_a_component_of_blocked_cash_and_is_reset_by_an_unclassified_report() {
+    let mut l = funded();
+    let report = |amount: &str| LedgerEvent::Collateral {
+        currency: "RUB".into(),
+        restricted: d("600"),
+        initial_margin: d(amount),
+    };
+    for bad in ["-1", "600.01"] {
+        assert!(l.record("hold", report(bad)).is_err());
+        assert_eq!(l.available("RUB"), d("10000"));
+    }
+    assert!(l.record("hold", report("500")).unwrap());
+    assert_eq!(l.available("RUB"), d("9400"));
+    assert_eq!(l.balances()["RUB"].initial_margin, d("500"));
+    assert!(!l.record("hold", report("500")).unwrap());
+    assert!(l.record("hold", report("501")).is_err());
+    let mut l: Ledger = serde_json::from_slice(&serde_json::to_vec(&l).unwrap()).unwrap();
+    assert_eq!(l.balances()["RUB"].initial_margin, d("500"));
+    l.record(
+        "replacement",
+        LedgerEvent::Restrict {
+            currency: "RUB".into(),
+            amount: d("600"),
+        },
+    )
+    .unwrap();
+    assert_eq!(l.balances()["RUB"].initial_margin, d("0"));
+    assert_eq!(l.available("RUB"), d("9400"));
+}

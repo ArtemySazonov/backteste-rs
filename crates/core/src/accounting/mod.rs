@@ -40,10 +40,18 @@ pub enum LedgerEvent {
         currency: String,
         amount: Decimal,
     },
-    /// Absolute restricted amount including initial margin and blocked collateral.
+    /// Total blocked cash. Without a verified breakdown no part is
+    /// assumed to back the current initial margin requirement.
     Restrict {
         currency: String,
         amount: Decimal,
+    },
+    /// Absolute restriction and the amount already posted as initial
+    /// margin within it. A later `Restrict` clears this attribution.
+    Collateral {
+        currency: String,
+        restricted: Decimal,
+        initial_margin: Decimal,
     },
     Settle {
         through: u32,
@@ -150,6 +158,8 @@ impl Obligations {
 pub struct Balance {
     pub settled: Decimal,
     pub restricted: Decimal,
+    /// Included in `restricted`, never an additional cash balance.
+    pub initial_margin: Decimal,
     pub pending: BTreeMap<u32, Obligations>,
     pub realized_pnl: Decimal,
     available: Decimal,

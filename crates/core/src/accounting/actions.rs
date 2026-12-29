@@ -25,15 +25,12 @@ impl Transaction {
                 let cash = self.cash(currency, *amount, None)?;
                 self.post(currency, *amount, cash, Account::Capital)
             }
-            Restrict { currency, amount } => {
-                if *amount < ZERO {
-                    return Err("negative restriction".into());
-                }
-                let b = self.wallet(currency)?;
-                let delta = amount.checked_sub(b.restricted)?;
-                b.restricted = *amount;
-                self.post(currency, delta, Account::Restricted, Account::Cash)
-            }
+            Restrict { currency, amount } => self.restrict(currency, *amount, ZERO),
+            Collateral {
+                currency,
+                restricted,
+                initial_margin,
+            } => self.restrict(currency, *restricted, *initial_margin),
             Settle { through } => self.settle(*through),
             Terms(terms) => self.register(terms),
             Distribution {
@@ -169,6 +166,20 @@ impl Transaction {
             .get_mut(id)
             .filter(|p| !p.terminated)
             .ok_or_else(|| format!("unknown or terminated instrument {id}"))
+    }
+
+    fn restrict(&mut self, currency: &str, total: Decimal, margin: Decimal) -> Result<(), String> {
+        if total < ZERO {
+            return Err("negative restriction".into());
+        }
+        if margin < ZERO || margin > total {
+            return Err("invalid initial margin attribution".into());
+        }
+        let b = self.wallet(currency)?;
+        let delta = total.checked_sub(b.restricted)?;
+        b.restricted = total;
+        b.initial_margin = margin;
+        self.post(currency, delta, Account::Restricted, Account::Cash)
     }
 
     fn split(&mut self, id: &str, numerator: u64, denominator: u64) -> Result<(), String> {
