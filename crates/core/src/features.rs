@@ -1,5 +1,5 @@
-//! Per-instrument features for one session. Only exported analytical columns use
-//! floating point. Strategies consume the exact decimal depth signal directly.
+//! Per-instrument features for one session. Analytical projections can be shared
+//! by exporters and numerical consumers. Ledger quantities stay in decimal form.
 
 use crate::{Book, Decimal, OrderAction, OrderEvent, Side};
 
@@ -118,8 +118,19 @@ pub fn imbalance(book: &Book, depth: usize) -> Result<Option<Decimal>, String> {
     depth_ratio(depth_sums(book, depth)?)
 }
 
-fn analytical(value: Decimal) -> f64 {
+/// Convert an exact feature to the same floating-point value as the column
+/// exporter. For a narrower input, cast this result after applying the scale.
+/// Rounding the coefficient first can change the final representable value.
+#[inline]
+pub fn analytical(value: Decimal) -> f64 {
     value.coefficient() as f64 / 10f64.powi(value.scale() as i32)
+}
+
+/// Midprice as represented in the analytical export. Keep the order of
+/// operations identical for both batch and streaming consumers.
+#[inline]
+pub fn analytical_midprice(bid: Decimal, ask: Decimal) -> f64 {
+    (analytical(bid) + analytical(ask)) / 2.0
 }
 
 #[derive(Debug, PartialEq)]
@@ -219,7 +230,7 @@ impl FeatureCalculator for FeatureState {
                     .map(|((b, _), (a, _))| a.checked_sub(b).map(analytical))
                     .transpose()
                     .map_err(|error| format!("spread: {error}"))?,
-                "midprice" => pair.map(|((b, _), (a, _))| (analytical(b) + analytical(a)) / 2.0),
+                "midprice" => pair.map(|((b, _), (a, _))| analytical_midprice(b, a)),
                 "microprice" => pair.map(|((bid_px, bid_qty), (ask_px, ask_qty))| {
                     (analytical(ask_px) * bid_qty as f64 + analytical(bid_px) * ask_qty as f64)
                         / (bid_qty as f64 + ask_qty as f64)
@@ -267,6 +278,32 @@ mod tests {
             trade_id: None,
             trade_price: None,
         }
+    }
+
+    #[test]
+    fn analytical_quotes_round_once_before_downcasting() {
+        let mut book = Book::default();
+        let bid = add(1, Side::Buy, "260.00006", 90);
+        let ask = add(2, Side::Sell, "260.00008", 10);
+        book.apply(&bid).unwrap();
+        book.apply(&ask).unwrap();
+        let cfg = FeatureConfig {
+            features: vec!["midprice".into(), "spread".into()],
+            ..Default::default()
+        };
+        let values = FeatureState::default()
+            .sample(&cfg, &book, 1)
+            .unwrap()
+            .unwrap()
+            .values;
+        let midpoint = analytical_midprice(bid.price, ask.price);
+        assert_eq!(values[0].1, Some(midpoint));
+        assert_eq!(midpoint as f32, 260.00007_f64 as f32);
+        assert_ne!(midpoint as f32, 26_000_007_f32 / 100_000.0);
+        assert_eq!(
+            values[1].1,
+            Some(analytical(ask.price.checked_sub(bid.price).unwrap()))
+        );
     }
 
     #[test]
