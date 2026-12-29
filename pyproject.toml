@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.5,<2.0"]
+requires = ["maturin>=1.12,<2.0"]
 build-backend = "maturin"
 
 [project]
@@ -8,6 +8,9 @@ version = "0.3.0"
 requires-python = ">=3.9"
 description = "Exact-decimal Rust order-log backtesting engine with Python bindings"
 readme = "README.md"
+authors = [{ name = "Artemy Sazonov" }]
+license = "LicenseRef-Backteste-rs-Source-Available-1.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 
 [project.urls]
 Repository = "https://github.com/ArtemySazonov/backteste-rs"
@@ -19,6 +22,7 @@ bindings = "pyo3"
 include = [
     { path = "backteste_rs.pyi", format = "sdist" },
     { path = "CONTRIBUTING.md", format = "sdist" },
+    { path = "tools/notices.py", format = "sdist" },
     { path = "docs/*.md", format = "sdist" },
     { path = "benchmarks/*.md", format = "sdist" },
     { path = "benchmarks/*.py", format = "sdist" },

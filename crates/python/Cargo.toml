@@ -2,6 +2,8 @@
 name = "backteste-rs-python"
 version = "0.3.0"
 edition = "2021"
+authors.workspace = true
+license-file = "../../LICENSE"
 description = "PyO3 bindings for the backteste-rs replay engine"
 repository = "https://github.com/ArtemySazonov/backteste-rs"
 
