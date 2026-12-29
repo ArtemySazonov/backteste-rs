@@ -33,6 +33,7 @@ pub trait ResultSink {
 pub struct RunStats {
     pub event_count: u64,
     pub skipped: u64,
+    pub trade_price_anomalies: u64,
     pub features: u64,
     pub executed: u64,
     pub rejected: u64,
@@ -249,6 +250,7 @@ impl BacktestEngine {
     }
 
     fn apply(&mut self, e: &OrderEvent) -> Result<bool, RunError> {
+        let prior = self.replay.trade_price_anomalies;
         let completed = self
             .replay
             .apply(e, &self.config.replay, self.max_live_orders)?;
@@ -257,6 +259,7 @@ impl BacktestEngine {
             .event_count
             .checked_add(1)
             .ok_or(RunError::Book(BookError::Overflow))?;
+        self.stats.trade_price_anomalies += self.replay.trade_price_anomalies - prior;
         if completed && !self.quote_only {
             if let Some(portfolio) = &mut self.portfolio {
                 portfolio
@@ -376,6 +379,7 @@ impl BacktestEngine {
         Ok(RunReport {
             executions: self.executions.clone(),
             final_cash_rub: self.account().map(Portfolio::cash).unwrap_or_default(),
+            trade_price_anomalies: self.stats.trade_price_anomalies,
             event_count: self.stats.event_count,
         })
     }

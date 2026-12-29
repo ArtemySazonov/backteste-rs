@@ -444,3 +444,22 @@ fn broker_margin_is_a_component_of_blocked_cash_and_is_reset_by_an_unclassified_
     assert_eq!(l.balances()["RUB"].initial_margin, d("0"));
     assert_eq!(l.available("RUB"), d("9400"));
 }
+
+#[test]
+fn signed_basis_is_prorated_before_narrowing_large_products() {
+    let mut t = terms("S", Product::Equity);
+    t.tick_size = Decimal::new(1, 26).unwrap();
+    let opening = "234.56789123456789123456789123";
+    for (open, close, remaining) in [
+        (Side::Buy, Side::Sell, "469.13578246913578246979789123"),
+        (Side::Sell, Side::Buy, "-469.13578246913578246979789123"),
+    ] {
+        let mut l = funded();
+        l.deposit("RUB", d("300000000")).unwrap();
+        l.book(&t, &fill("open", open, opening, 1_000_001)).unwrap();
+        l.book(&t, &fill("partial", close, "234", 999_999)).unwrap();
+        assert_eq!(l.holdings()["S"].basis, d(remaining));
+        l.book(&t, &fill("close", close, "234", 2)).unwrap();
+        assert_eq!(l.holdings()["S"].basis, d("0"));
+    }
+}

@@ -37,6 +37,7 @@ class BacktestConfig:
         completed_trade_pair_limit: int = 1_000_000, max_live_orders: int = 5_000_000,
         *, quote_only: bool = False,
         ring_capacity: Optional[int] = None, ring_price_scale: Optional[int] = None,
+        reject_trade_price_anomalies: bool = False,
     ) -> None: ...
 
 class FeatureConfig:
@@ -46,6 +47,7 @@ class FeatureConfig:
         interval_micros: Optional[int] = None, *, pending_trade_pair_limit: int = 100_000,
         completed_trade_pair_limit: int = 1_000_000, max_live_orders: int = 5_000_000,
         ring_capacity: Optional[int] = None, ring_price_scale: Optional[int] = None,
+        reject_trade_price_anomalies: bool = False,
     ) -> None: ...
 
 class MarketOrder:
@@ -73,6 +75,7 @@ class RunReport:
     rejections: list[tuple[int, str, str]]
     event_count: int
     skipped_count: int
+    trade_price_anomalies: int
     feature_count: int
     execution_count: int
     rejection_count: int
@@ -104,6 +107,8 @@ class BacktestEngine:
         features: Optional[FeatureConfig] = None, python_features: Optional[_Transform] = None,
     ) -> RunReport: ...
     def snapshot(self, instrument: str, depth: int = 10) -> BookSnapshot: ...
+    @property
+    def trade_price_anomalies(self) -> int: ...
     def load_until(self, paths: Sequence[_Path], date: str, cutoff: str) -> int: ...
     def quote_market_order(self, order: MarketOrder) -> ExecutionReport: ...
     def submit_market_order(self, order: MarketOrder) -> ExecutionReport: ...
@@ -130,6 +135,7 @@ class AlternativeHistory:
         max_live_orders: int = 5_000_000, pending_trade_pair_limit: int = 100_000,
         completed_trade_pair_limit: int = 1_000_000,
         ring_capacity: Optional[int] = None, ring_price_scale: Optional[int] = None,
+        reject_trade_price_anomalies: bool = False,
     ) -> None: ...
     @property
     def event_count(self) -> int: ...

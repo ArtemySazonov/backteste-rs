@@ -67,7 +67,7 @@ pub struct BacktestConfigPy {
 impl BacktestConfigPy {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(instruments,starting_cash_rub,fee_rate="0",impact_per_unit="0",pending_trade_pair_limit=100000,max_execution_reports=1000000,max_position=1000000000,observation="completed_trade_pair",strategies=Vec::new(),completed_trade_pair_limit=1000000,max_live_orders=5000000,*,quote_only=false,ring_capacity=None,ring_price_scale=None))]
+    #[pyo3(signature=(instruments,starting_cash_rub,fee_rate="0",impact_per_unit="0",pending_trade_pair_limit=100000,max_execution_reports=1000000,max_position=1000000000,observation="completed_trade_pair",strategies=Vec::new(),completed_trade_pair_limit=1000000,max_live_orders=5000000,*,quote_only=false,ring_capacity=None,ring_price_scale=None,reject_trade_price_anomalies=false))]
     fn new(
         instruments: Instruments,
         starting_cash_rub: &str,
@@ -83,6 +83,7 @@ impl BacktestConfigPy {
         quote_only: bool,
         ring_capacity: Option<usize>,
         ring_price_scale: Option<u32>,
+        reject_trade_price_anomalies: bool,
     ) -> PyResult<Self> {
         let instruments = instruments_from(&instruments)?;
         if pending_trade_pair_limit == 0
@@ -123,6 +124,7 @@ impl BacktestConfigPy {
         }
         let replay = ReplayConfig {
             book_backend: book_backend(&instruments, ring_capacity, ring_price_scale)?,
+            reject_trade_price_anomalies,
             pending_trade_pair_limit,
             completed_trade_pair_limit,
             max_execution_reports,
@@ -178,7 +180,7 @@ pub struct FeatureConfigPy {
 impl FeatureConfigPy {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(instruments,features=None,depth=5,batch_size=65536,every=1,interval_micros=None,*,pending_trade_pair_limit=100000,completed_trade_pair_limit=1000000,max_live_orders=5000000,ring_capacity=None,ring_price_scale=None))]
+    #[pyo3(signature=(instruments,features=None,depth=5,batch_size=65536,every=1,interval_micros=None,*,pending_trade_pair_limit=100000,completed_trade_pair_limit=1000000,max_live_orders=5000000,ring_capacity=None,ring_price_scale=None,reject_trade_price_anomalies=false))]
     fn new(
         instruments: Instruments,
         features: Option<Vec<String>>,
@@ -191,6 +193,7 @@ impl FeatureConfigPy {
         max_live_orders: usize,
         ring_capacity: Option<usize>,
         ring_price_scale: Option<u32>,
+        reject_trade_price_anomalies: bool,
     ) -> PyResult<Self> {
         let instruments = instruments_from(&instruments)?;
         if !(1..=1_048_576).contains(&batch_size)
@@ -211,6 +214,7 @@ impl FeatureConfigPy {
         config.validate().map_err(invalid)?;
         let replay = ReplayConfig {
             book_backend: book_backend(&instruments, ring_capacity, ring_price_scale)?,
+            reject_trade_price_anomalies,
             pending_trade_pair_limit,
             completed_trade_pair_limit,
             observation: ObservationBoundary::EachRecord,

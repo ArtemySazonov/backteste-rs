@@ -24,6 +24,8 @@ python examples/two_days.py
 
 Paper backtests update cash, inventory and P&L and log VWAP and executed volume for each order. Two simultaneous orders see the same historical liquidity. Use `quote_only=True` in `BacktestConfig` for estimates without portfolio accounting or risk checks.
 
+Check `report.trade_price_anomalies` before relying on marks or portfolio results. Pass `reject_trade_price_anomalies=True` to the backtest configuration when positive order prices are firm execution bounds. See [feed quality and the replay policy](docs/core.md).
+
 Use `engine.load_until(paths, date, cutoff)` to reconstruct one point in a session. To change liquidity in a separate scenario, pass `replay_future=True` to `AlternativeHistory`. Rust interleaves your commands with later historical adds and cancellations and computes fresh trades against the changed book. The result is a replayable Parquet order log. With the default `replay_future=False`, only your commands follow the cutoff.
 
 [API guide](docs/alternative-history.md) · [Runnable example](examples/alternative_history.py)
@@ -79,7 +81,7 @@ print(report.feature_count)
 
 Omit `python_features` for fully native execution. To export features during trading, pass `features=features` and optionally `python_features=relative_spread` to `run_archives`. Both configs must use the same instruments in the same order. Replay limits come from `BacktestConfig` in combined runs and from `FeatureConfig` in standalone runs.
 
-Callbacks receive PyArrow RecordBatches via the Arrow C interface. Return a dictionary of new, equal-length columns with stable names, order and types across batches and days. Use flat typed arrays of integers, float32/64, Boolean, UTF-8 strings, date32 or timestamps. Use explicitly typed nulls. The final batch of each day may be short. Callbacks run only for export and cannot feed signals into trading. The GIL is released during native replay.
+Callbacks receive PyArrow RecordBatches via the Arrow C interface. Return a dictionary of new, equal-length columns with stable names, order and types across batches and days. Use flat typed arrays of integers, float32/64, Boolean, UTF-8 strings, date32 or timestamps. Parquet export converts second timestamps to milliseconds with checked scaling, preserving time zones and nulls. Use explicitly typed nulls. The final batch of each day may be short. Callbacks run only for export and cannot feed signals into trading. The GIL is released during native replay.
 
 ## Read results
 

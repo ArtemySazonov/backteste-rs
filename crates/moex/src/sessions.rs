@@ -226,7 +226,8 @@ impl Session {
     }
 
     /// The inclusive prefix excludes the old future from the event stream.
-    /// Drain the rest as bytes so ZIP size and checksum checks still apply.
+    /// Drain the remaining record timestamps before reporting EOF so that
+    /// a later regression cannot hide an earlier event on another symbol.
     pub fn replay_through<T>(
         &self,
         cutoff_micros: u64,
@@ -280,9 +281,6 @@ fn replay_reader<T>(
     }
     let line = source.line;
     drop(source);
-    if cutoff.is_some() {
-        io::copy(&mut bounded, &mut io::sink()).map_err(|err| err.to_string())?;
-    }
     if bounded.limit() != 1 {
         return Err(format!(
             "line {line}: actual byte count differs from declared size {size}"

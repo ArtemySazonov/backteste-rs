@@ -53,6 +53,7 @@ pub fn run_archives<'a>(
                 "path": session.path.to_string_lossy(),
                 "member": session.member,
                 "event_count": stats.event_count - before.event_count,
+                "trade_price_anomalies": stats.trade_price_anomalies-before.trade_price_anomalies,
                 "skipped_count": stats.skipped - before.skipped
             }));
         }
@@ -112,6 +113,7 @@ pub fn run_archives<'a>(
             "book_completeness": "UnknownStartup",
             "event_count": stats.event_count,
             "skipped_count": stats.skipped,
+            "trade_price_anomalies": stats.trade_price_anomalies,
             "feature_count": stats.features,
             "execution_count": stats.executed,
             "rejection_count": stats.rejected,
@@ -127,6 +129,7 @@ pub fn run_archives<'a>(
                 "max_position": cfg.replay.max_position,
                 "max_live_orders": engine.max_live_orders(),
                 "book_backend": cfg.replay.book_backend,
+                "reject_trade_price_anomalies": cfg.replay.reject_trade_price_anomalies,
                 "pending_trade_pair_limit": cfg.replay.pending_trade_pair_limit,
                 "completed_trade_pair_limit": cfg.replay.completed_trade_pair_limit,
                 "observation": format!("{:?}",cfg.replay.observation)

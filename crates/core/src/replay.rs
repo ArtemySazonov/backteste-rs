@@ -8,7 +8,8 @@ type TradeKey = (InstrumentId, TradeId);
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Replay {
     pub books: HashMap<InstrumentId, Book>,
-    pending: HashMap<TradeKey, (Side, u64, Decimal)>,
+    pending: HashMap<TradeKey, (Side, u64, Decimal, bool)>,
+    pub trade_price_anomalies: u64,
     completed: HashSet<TradeKey>,
     sequence: Option<EventSeq>,
     pub micros: u64,
@@ -77,7 +78,7 @@ impl Replay {
             return Ok(());
         };
         let mut message = format!("{context}: {error:?}");
-        if let Some(((instrument, id), (side, volume, price))) = self
+        if let Some(((instrument, id), (side, volume, price, _))) = self
             .pending
             .iter()
             .min_by_key(|((symbol, trade), _)| (&symbol.0, trade.0))
@@ -124,7 +125,17 @@ impl Replay {
                 .trade_price
                 .filter(|p| p.coefficient() > 0)
                 .ok_or(RunError::InvalidTrade)?;
-            if let Some(&(side, qty, price)) = self.pending.get(&key) {
+            // A zero-priced order is a market order. Better execution
+            // than a positive limit is normal on either side.
+            let outside = event.price.coefficient() > 0
+                && match event.side {
+                    Side::Buy => trade_price > event.price,
+                    Side::Sell => trade_price < event.price,
+                };
+            if outside && cfg.reject_trade_price_anomalies {
+                return Err(RunError::TradePriceOutsideLimit);
+            }
+            if let Some(&(side, qty, price, first_outside)) = self.pending.get(&key) {
                 if side == event.side || event.volume != qty || trade_price != price {
                     return Err(RunError::InvalidTrade);
                 }
@@ -132,6 +143,9 @@ impl Replay {
                 book.apply(event).map_err(RunError::Book)?;
                 self.pending.remove(&key);
                 self.completed.insert(key);
+                if first_outside || outside {
+                    self.trade_price_anomalies += 1;
+                }
                 completed = true;
             } else {
                 if self.completed.contains(&key) {
@@ -146,7 +160,7 @@ impl Replay {
                 }
                 book.apply(event).map_err(RunError::Book)?;
                 self.pending
-                    .insert(key, (event.side, event.volume, trade_price));
+                    .insert(key, (event.side, event.volume, trade_price, outside));
             }
         } else {
             book.apply(event).map_err(RunError::Book)?;

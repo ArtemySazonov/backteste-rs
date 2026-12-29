@@ -45,10 +45,7 @@ impl Basis {
         if sold == held {
             return Ok(self.total);
         }
-        Ok(self
-            .total
-            .checked_mul_u64(sold)?
-            .checked_div(Decimal::new(held.into(), 0)?, PRECISION)?)
+        Ok(self.total.checked_mul_div_u64(sold, held, PRECISION)?)
     }
 }
 
@@ -238,6 +235,38 @@ mod tests {
 
     fn depth(bid: &str, ask: &str, available: u64) -> Book {
         book_of("TEST", &[(bid, available)], &[(ask, available)])
+    }
+
+    #[test]
+    fn large_fractional_fee_basis_survives_partial_and_full_liquidation() {
+        let mut cfg = ReplayConfig::default();
+        cfg.fee_schedule.rate = d("0.000123456789012345");
+        let depth = depth("234", "234.567891", 1_000_001);
+        let id = InstrumentId("TEST".into());
+        for (sold, basis, cash) in [
+            (
+                999_999,
+                "469.193699997256872134614395",
+                "299373792.544781743531016595385605",
+            ),
+            (
+                1_000_000,
+                "234.596849998628872134614395",
+                "299374026.515892854902127865385605",
+            ),
+            (1_000_001, "0", "299374260.487003966273239135385605"),
+        ] {
+            let mut p = Portfolio::new(d("300000000"));
+            p.execute(&order(Side::Buy, 1_000_001), None, &depth, &cfg)
+                .unwrap();
+            p.execute(&order(Side::Sell, sold), None, &depth, &cfg)
+                .unwrap();
+            assert_eq!(
+                p.bases.get(&id).map_or_else(Decimal::default, |b| b.total),
+                d(basis)
+            );
+            assert_eq!(p.cash(), d(cash));
+        }
     }
 
     #[test]

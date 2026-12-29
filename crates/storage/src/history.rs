@@ -49,6 +49,7 @@ struct Session {
     seq: u64,
     time: u64,
     synthetic: bool,
+    pair: Option<(InstrumentId, TradeId, bool)>,
 }
 
 impl Session {
@@ -63,19 +64,39 @@ impl Session {
             seq: 0,
             time: 0,
             synthetic: false,
+            pair: None,
         })
+    }
+
+    // Unlike exchange NO or the sequence of a filtered stream, every
+    // alternative-history row is renumbered consecutively starting at one.
+    fn position(&mut self, seq: u64, time: u64) -> Result<(), String> {
+        let expected = self.seq.checked_add(1).ok_or("history NO overflow")?;
+        if seq != expected {
+            return Err(format!(
+                "nonconsecutive NO: expected {expected}, found {seq}"
+            ));
+        }
+        if time < self.time || time >= DAY_MICROS {
+            return Err("TIME outside day or decreasing".into());
+        }
+        self.seq = seq;
+        self.time = time;
+        Ok(())
+    }
+
+    fn finish(&self) -> Result<(), String> {
+        if let Some((_, id, _)) = &self.pair {
+            return Err(format!("incomplete synthetic trade {}", id.0));
+        }
+        Ok(())
     }
 
     /// Validate the same contract on write and read, including the boundary
     /// between the historical prefix and generated records at the same time.
     fn accept(&mut self, e: &OrderEvent, origin: &str) -> Result<(), String> {
         let t = e.timestamp.micros_since_midnight;
-        if e.sequence.0 <= self.seq {
-            return Err("NO must be positive and strictly increasing".into());
-        }
-        if t < self.time || t >= DAY_MICROS {
-            return Err("TIME outside day or decreasing".into());
-        }
+        self.position(e.sequence.0, t)?;
         match origin {
             "historical" | "inherited" if t <= self.cutoff && !self.synthetic => {}
             "generated" | "rematched" if t >= self.cutoff => self.synthetic = true,
@@ -97,8 +118,23 @@ impl Session {
             (OrderAction::Add | OrderAction::Cancel, None, None) => {}
             _ => return Err("TRADENO and positive TRADEPRICE required only for trades".into()),
         }
-        self.seq = e.sequence.0;
-        self.time = t;
+        // The matcher emits adjacent maker/taker rows, even across a
+        // Parquet batch boundary. Historical prefixes can interleave legs.
+        if let Some((symbol, id, generated)) = self.pair.take() {
+            if symbol != e.instrument
+                || Some(id) != e.trade_id
+                || generated != (origin == "generated")
+            {
+                return Err(format!(
+                    "inconsistent origin or missing leg for synthetic trade {}",
+                    id.0
+                ));
+            }
+        } else if self.synthetic {
+            if let Some(id) = e.trade_id {
+                self.pair = Some((e.instrument.clone(), id, origin == "generated"));
+            }
+        }
         Ok(())
     }
 }
@@ -251,6 +287,7 @@ impl HistoryWriter {
         if self.failed {
             return Err("cannot publish failed history".into());
         }
+        self.session.finish()?;
         if self.session.seq == 0 {
             return Err("cannot publish empty history".into());
         }
@@ -417,29 +454,38 @@ impl HistoryReader {
     }
 
     fn advance(&mut self) -> Result<Option<OrderEvent>, String> {
-        while self.index >= self.batch.num_rows() {
-            let Some(batch) = self.reader.next() else {
-                return Ok(None);
+        loop {
+            while self.index >= self.batch.num_rows() {
+                let Some(batch) = self.reader.next() else {
+                    self.session.finish()?;
+                    self.ended = true;
+                    return Ok(None);
+                };
+                self.batch = batch.map_err(|e| e.to_string())?;
+                self.index = 0;
+            }
+            let row = Row {
+                batch: &self.batch,
+                index: self.index,
             };
-            self.batch = batch.map_err(|e| e.to_string())?;
-            self.index = 0;
+            let timestamp = parse_timestamp(row.text(3)?)?;
+            if self
+                .until
+                .is_some_and(|t| timestamp.micros_since_midnight > t)
+            {
+                // Check the unfiltered timeline without interpreting order
+                // fields that belong only to the discarded future.
+                self.session
+                    .position(row.number(0)?, timestamp.micros_since_midnight)?;
+                self.rows += 1;
+                self.index += 1;
+                continue;
+            }
+            let event = row.decode(&mut self.session, timestamp)?;
+            self.rows += 1;
+            self.index += 1;
+            return Ok(Some(event));
         }
-        let row = Row {
-            batch: &self.batch,
-            index: self.index,
-        };
-        let timestamp = parse_timestamp(row.text(3)?)?;
-        if self
-            .until
-            .is_some_and(|t| timestamp.micros_since_midnight > t)
-        {
-            self.ended = true;
-            return Ok(None);
-        }
-        let event = row.decode(&mut self.session, timestamp)?;
-        self.rows += 1;
-        self.index += 1;
-        Ok(Some(event))
     }
 }
 

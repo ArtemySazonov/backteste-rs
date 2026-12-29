@@ -494,8 +494,7 @@ impl Transaction {
         } else {
             // Keep the allocation residue in the remaining basis until close.
             p.basis
-                .checked_mul_u64(close)?
-                .checked_div(Decimal::new(held.unsigned_abs().into(), 0)?, 18)?
+                .checked_mul_div_u64(close, held.unsigned_abs(), 18)?
         };
         let open = signed(
             terms.notional(price, units.unsigned_abs() - close)?,

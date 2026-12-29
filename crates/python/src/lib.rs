@@ -134,6 +134,13 @@ fn archives(
     {
         return Err("feature and backtest instruments must match".into());
     }
+    if features
+        .as_ref()
+        .is_some_and(|f| f.replay.reject_trade_price_anomalies)
+        && !engine.config().replay.reject_trade_price_anomalies
+    {
+        return Err("strict features require reject_trade_price_anomalies on the backtest".into());
+    }
     let job = ArchiveJob {
         paths: &paths,
         output_dir: &output_dir,
@@ -252,6 +259,10 @@ impl BacktestEnginePy {
             .snapshot_depth(&InstrumentId(instrument), depth)
             .map(Into::into)
             .ok_or_else(|| runtime("unknown instrument or unavailable book"))
+    }
+    #[getter]
+    fn trade_price_anomalies(&mut self) -> PyResult<u64> {
+        Ok(self.inner()?.stats().trade_price_anomalies)
     }
     fn load_until(
         &mut self,

@@ -136,6 +136,33 @@ impl Decimal {
         Self::from_wide(numerator / denominator, precision)
     }
 
+    /// Compute `self * numerator / denominator` with one truncation toward
+    /// zero. Only the final coefficient must fit in i128. This avoids
+    /// overflowing a temporary basis when closing part of a large position.
+    pub fn checked_mul_div_u64(
+        self,
+        numerator: u64,
+        denominator: u64,
+        precision: u32,
+    ) -> Result<Self, DecimalError> {
+        if precision > MAX_DECIMAL_SCALE {
+            return Err(DecimalError::Invalid);
+        }
+        if denominator == 0 {
+            return Err(DecimalError::DivisionByZero);
+        }
+        if let Some(product) = self.coefficient.checked_mul(numerator.into()) {
+            return Self::normalized(product, self.scale)
+                .checked_div(Self::new(denominator.into(), 0)?, precision);
+        }
+        let scaled = BigInt::from(self.coefficient)
+            * numerator
+            * BigInt::from(10).pow(precision.saturating_sub(self.scale));
+        let divisor =
+            BigInt::from(denominator) * BigInt::from(10).pow(self.scale.saturating_sub(precision));
+        Self::from_wide(scaled / divisor, precision)
+    }
+
     pub fn checked_mul_u64(self, value: u64) -> Result<Self, DecimalError> {
         self.checked_mul(Self {
             coefficient: value.into(),

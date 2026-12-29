@@ -68,6 +68,11 @@ impl IncrementalReplay {
         })
     }
 
+    /// Number of completed pairs outside positive order bounds this day.
+    pub fn trade_price_anomalies(&self) -> u64 {
+        self.replay.trade_price_anomalies
+    }
+
     pub fn book(&self, id: &InstrumentId) -> Option<&Book> {
         if self.failed || !self.replay.ready() {
             return None;

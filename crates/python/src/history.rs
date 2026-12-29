@@ -133,7 +133,7 @@ impl HistoryPy {
 #[pymethods]
 impl HistoryPy {
     #[new]
-    #[pyo3(signature=(paths,date,cutoff,instruments,output_path,*,replay_future=false,max_live_orders=5000000,pending_trade_pair_limit=100000,completed_trade_pair_limit=1000000,ring_capacity=None,ring_price_scale=None))]
+    #[pyo3(signature=(paths,date,cutoff,instruments,output_path,*,replay_future=false,max_live_orders=5000000,pending_trade_pair_limit=100000,completed_trade_pair_limit=1000000,ring_capacity=None,ring_price_scale=None,reject_trade_price_anomalies=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -148,6 +148,7 @@ impl HistoryPy {
         completed_trade_pair_limit: usize,
         ring_capacity: Option<usize>,
         ring_price_scale: Option<u32>,
+        reject_trade_price_anomalies: bool,
     ) -> PyResult<Self> {
         let instruments = instruments_from(&instruments)?;
         let time = micros(cutoff)?;
@@ -158,6 +159,7 @@ impl HistoryPy {
         }
         let config = ReplayConfig {
             book_backend: book_backend(&instruments, ring_capacity, ring_price_scale)?,
+            reject_trade_price_anomalies,
             pending_trade_pair_limit,
             completed_trade_pair_limit,
             ..ReplayConfig::default()

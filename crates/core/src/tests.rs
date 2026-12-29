@@ -60,6 +60,7 @@ fn config(cash: &str) -> BacktestConfig {
         starting_cash_rub: dec(cash),
         replay: ReplayConfig {
             book_backend: OrderBookBackend::Tree,
+            reject_trade_price_anomalies: false,
             pending_trade_pair_limit: 8,
             completed_trade_pair_limit: 1_000_000,
             max_execution_reports: DEFAULT_MAX_EXECUTION_REPORTS,

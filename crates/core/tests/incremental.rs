@@ -209,3 +209,34 @@ fn sweep_is_lazy_fused_and_does_not_read_past_a_complete_fill() {
         .next()
         .is_none());
 }
+
+#[test]
+fn anomalous_marks_count_once_per_completed_pair_and_strict_mode_stops_before_observation() {
+    let bid = add(1, Side::Buy, "9", 3);
+    let ask = add(2, Side::Sell, "11", 2);
+    let mut normal = feed();
+    for row in [&bid, &ask, &leg(&bid, 3)] {
+        normal.apply(row).unwrap();
+    }
+    assert_eq!(normal.trade_price_anomalies(), 0);
+    assert!(normal.apply(&leg(&ask, 4)).unwrap().completed_trade);
+    assert_eq!(normal.trade_price_anomalies(), 1);
+    normal.reset_day().unwrap();
+    assert_eq!(normal.trade_price_anomalies(), 0);
+
+    let config = ReplayConfig {
+        reject_trade_price_anomalies: true,
+        ..ReplayConfig::default()
+    };
+    let instrument = InstrumentConfig {
+        id: bid.instrument.clone(),
+        price_scale: 2,
+        quantity_scale: 0,
+    };
+    let mut strict = IncrementalReplay::new(&[instrument], config, 10).unwrap();
+    strict.apply(&bid).unwrap();
+    strict.apply(&ask).unwrap();
+    let err = strict.apply(&leg(&bid, 3)).unwrap_err();
+    assert!(err.contains("TradePriceOutsideLimit"));
+    assert!(strict.book(&bid.instrument).is_none());
+}
