@@ -31,3 +31,21 @@ For book changes, compare ordered tree and ring results on the same input. Exerc
 When dependencies change, run `python tools/notices.py` from the Git checkout and review the diff. The script collects license texts for normal Rust dependencies across all wheel targets. Check the upstream terms of new dependencies and bundled native code separately. CI compares the notices and the license files inside the packages with the repository.
 
 Use synthetic, redistributable fixtures. A small sequence that fails before the change makes an issue reproducible without uploading market data.
+
+## Check a release
+
+Use a clean checkout and a fresh Python 3.12 environment with maturin, NumPy and PyArrow. Choose a new output directory. With the locked Cargo dependencies cached, run the following from the repository root.
+
+```sh
+python tools/notices.py --check
+python -m unittest discover -s tools
+python tools/build_distribution.py --offline dist
+python tools/verify_distribution.py dist
+python -m pip install --no-index --no-cache-dir --no-deps --force-reinstall dist/*.whl
+python -I -m unittest discover -s tests
+python -I examples/two_days.py
+python -I examples/alternative_history.py
+python -I benchmarks/feature_pipeline.py --rows 2049 --batch-size 512
+```
+
+The builder compares the sdist sources, tests, manifests, type stubs and Cargo.lock with the checkout before compiling the extracted tree. It accounts for maturin relocating each crate license. Each build uses fresh Cargo target and build directories. Deterministic archive timestamps can otherwise let Cargo reuse an older extension. The verifier checks the source archive, attribution and packaged stub. Exercise the installed wheel to verify its native behavior.

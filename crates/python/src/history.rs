@@ -196,9 +196,10 @@ impl HistoryPy {
         &mut self,
         py: Python<'_>,
         exc_type: &Bound<'_, PyAny>,
-        _value: &Bound<'_, PyAny>,
-        _traceback: &Bound<'_, PyAny>,
+        exc_value: &Bound<'_, PyAny>,
+        traceback: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        let _ = (exc_value, traceback); // Preserve the public Python keyword names.
         if self.slot()?.is_some() {
             if exc_type.is_none() {
                 self.finish(py)?;

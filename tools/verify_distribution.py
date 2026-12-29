@@ -24,19 +24,60 @@ def check_files(metadata, read):
             raise ValueError(f"{name} does not match the repository")
 
 
+def check_source(archive):
+    prefix = Path(archive.name).name.removesuffix(".tar.gz")
+    members = archive.getmembers()
+    names = {member.name for member in members}
+    if len(names) != len(members) or any(
+        not member.isfile()
+        or not member.name.startswith(prefix + "/")
+        or ".." in Path(member.name).parts
+        for member in members
+    ):
+        raise ValueError("Unexpected or duplicate archive member")
+
+    def read(name):
+        return archive.extractfile(f"{prefix}/{name}").read()
+
+    check_files(read("PKG-INFO"), read)
+    patterns = (
+        "Cargo.lock",
+        "Cargo.toml",
+        "pyproject.toml",
+        "backteste_rs.pyi",
+        "crates/*/Cargo.toml",
+        "crates/*/**/*.rs",
+        "tests/test_*.py",
+        "examples/*.py",
+        "benchmarks/*.py",
+        "tools/notices.py",
+    )
+    inputs = {path.relative_to(ROOT).as_posix() for pat in patterns for path in ROOT.glob(pat)}
+    packed = {
+        name[len(prefix) + 1 :]
+        for name in names
+        if name.endswith((".rs", ".toml", ".lock", ".py", ".pyi"))
+    }
+    if packed != inputs:
+        raise ValueError(f"Different source file list: {sorted(packed ^ inputs)}")
+    for name in sorted(inputs):
+        expected = (ROOT / name).read_bytes()
+        if name.startswith("crates/") and name.endswith("/Cargo.toml"):
+            # maturin moves the workspace license beside each manifest.
+            expected = expected.replace(
+                b'license-file = "../../LICENSE"', b'license-file = "LICENSE"'
+            )
+            if read(name.removesuffix("Cargo.toml") + "LICENSE") != (ROOT / "LICENSE").read_bytes():
+                raise ValueError(f"License mismatch for {name}")
+        if expected != read(name):
+            raise ValueError(f"Different source file: {name}")
+    return prefix
+
+
 def main(dist):
     (source,) = dist.glob("backteste_rs-*.tar.gz")
     with tarfile.open(source) as archive:
-        (prefix,) = {path.split("/")[0] for path in archive.getnames()}
-
-        def read(name):
-            return archive.extractfile(f"{prefix}/{name}").read()
-
-        check_files(read("PKG-INFO"), read)
-        for manifest in (ROOT / "crates").glob("*/Cargo.toml"):
-            crate = manifest.parent.name
-            if read(f"crates/{crate}/LICENSE") != (ROOT / "LICENSE").read_bytes():
-                raise ValueError(f"License mismatch for {crate}")
+        check_source(archive)
 
     wheels = list(dist.glob("backteste_rs-*.whl"))
     if not wheels:
@@ -47,12 +88,11 @@ def main(dist):
 
 def check_wheel(wheel):
     with zipfile.ZipFile(wheel) as package:
-        package.getinfo("backteste_rs/__init__.pyi")
+        if package.read("backteste_rs/__init__.pyi") != (ROOT / "backteste_rs.pyi").read_bytes():
+            raise ValueError("Wheel type stub differs from checkout")
         (path,) = [p for p in package.namelist() if p.endswith(".dist-info/METADATA")]
         base = path.rsplit("/", 1)[0]
-        check_files(
-            package.read(path), lambda name: package.read(f"{base}/licenses/{name}")
-        )
+        check_files(package.read(path), lambda name: package.read(f"{base}/licenses/{name}"))
 
 
 if __name__ == "__main__":
