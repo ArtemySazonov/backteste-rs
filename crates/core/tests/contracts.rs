@@ -105,7 +105,7 @@ fn public_prices_share_the_order_grid_without_a_lot_constraint() {
         .is_ok());
     assert!(t
         .validate_price(Decimal::new(i128::MAX, 0).unwrap())
-        .is_err());
+        .is_ok());
 
     t.product = Product::Bond {
         nominal: "1".parse().unwrap(),
@@ -118,17 +118,54 @@ fn public_prices_share_the_order_grid_without_a_lot_constraint() {
 
 proptest::proptest! {
     #[test]
-    fn grid_matches_exact_quotient_and_round_trip(
+    fn grid_matches_wide_integer_remainder(
         price in proptest::prelude::any::<i128>(), scale in 0..=38u32,
         tick in 1..=i128::MAX, decimals in 0..=38u32,
     ) {
         let mut t = terms(1);
         t.tick_size = Decimal::new(tick, decimals).unwrap();
         let price = Decimal::new(price, scale).unwrap();
+        let exact = |n: Decimal, exponent| num_bigint::BigInt::from(n.coefficient())
+            * num_bigint::BigInt::from(10).pow(exponent);
         let reference = price > Decimal::default()
-            && price.checked_div(t.tick_size, 0)
-                .and_then(|n| n.checked_mul(t.tick_size)) == Ok(price);
+            && exact(price, t.tick_size.scale()) % exact(t.tick_size, price.scale())
+                == num_bigint::BigInt::ZERO;
         proptest::prop_assert_eq!(t.validate_price(price).is_ok(), reference);
         proptest::prop_assert_eq!(t.validate_order(price, t.lot_size).is_ok(), reference);
+    }
+}
+
+#[test]
+fn extreme_price_ratios_need_only_a_representable_economic_value() {
+    let mut t = terms(1);
+    t.tick_size = Decimal::new(1, 38).unwrap();
+    t.product = Product::Future {
+        tick_value: t.tick_size,
+    };
+    let price = Decimal::new(2, 0).unwrap();
+    assert!(t.validate_order(price, 10).is_ok());
+    assert_eq!(t.notional(price, 10), Ok(Decimal::new(20, 0).unwrap()));
+    t.product = Product::Future {
+        tick_value: "1".parse().unwrap(),
+    };
+    assert!(t.notional(price, 10).is_err());
+}
+
+#[test]
+fn deeply_out_of_the_money_contracts_expire_at_zero() {
+    use backteste_rs_core::OptionKind::{Call, Put};
+    let huge = Decimal::new(i128::MAX, 0).unwrap();
+    let small = Decimal::new(1, 1).unwrap();
+    for (kind, strike, spot) in [(Call, huge, small), (Put, small, huge)] {
+        let mut t = terms(1);
+        t.product = Product::Option {
+            kind,
+            strike,
+            underlying: "B".into(),
+            multiplier: 1,
+            margined: false,
+        };
+        assert_eq!(t.intrinsic(spot), Ok(Decimal::default()));
+        assert!(t.intrinsic("-1".parse().unwrap()).is_err());
     }
 }

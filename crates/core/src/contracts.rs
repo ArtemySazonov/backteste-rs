@@ -123,7 +123,7 @@ impl InstrumentTerms {
         self.ticks(price).map(drop)
     }
 
-    fn ticks(&self, price: Decimal) -> Result<Decimal, String> {
+    fn ticks(&self, price: Decimal) -> Result<TickCount, String> {
         let off_grid = || format!("{price} is off the {} tick grid", self.tick_size);
         // Canonical decimals have no trailing zeroes. A whole number of
         // ticks cannot have a finer scale than the tick itself.
@@ -136,19 +136,19 @@ impl InstrumentTerms {
         let step = self.tick_size.coefficient();
         if let Some(units) = price.coefficient().checked_mul(factor) {
             if step == 1 {
-                return Ok(Decimal::new(units, 0)?);
+                return Ok(TickCount::Native(units));
             }
             if units % step != 0 {
                 return Err(off_grid());
             }
-            return Ok(Decimal::new(units / step, 0)?);
+            return Ok(TickCount::Native(units / step));
         }
         // The aligned price can overflow while the quotient still fits.
         let units = BigInt::from(price.coefficient()) * factor;
         if &units % step != BigInt::ZERO {
             return Err(off_grid());
         }
-        Ok(Decimal::from_wide(units / step, 0)?)
+        Ok(TickCount::Wide(units / step))
     }
 
     /// Economic value including accrued coupon and derivative multipliers.
@@ -159,16 +159,14 @@ impl InstrumentTerms {
         if price.coefficient() < 0 {
             return Err("negative quote".into());
         }
-        let unit = match self.product {
-            Product::Bond { nominal, accrued } => {
-                return Ok(bond_value(price, nominal, accrued, quantity)?)
+        Ok(match self.product {
+            Product::Bond { nominal, accrued } => bond_value(price, nominal, accrued, quantity)?,
+            Product::Future { tick_value } => self.ticks(price)?.amount(tick_value, quantity)?,
+            Product::Option { multiplier, .. } => {
+                TickCount::Native(multiplier.into()).amount(price, quantity)?
             }
-            Product::Future { tick_value } => self.ticks(price)?.checked_mul(tick_value),
-            Product::Option { multiplier, .. } => price.checked_mul_u64(multiplier),
-            Product::Fx { .. } | Product::Equity => Ok(price),
-        };
-        unit.and_then(|v| v.checked_mul_u64(quantity))
-            .map_err(|e| e.to_string())
+            Product::Fx { .. } | Product::Equity => price.checked_mul_u64(quantity)?,
+        })
     }
 
     pub fn intrinsic(&self, underlying_price: Decimal) -> Result<Decimal, String> {
@@ -178,13 +176,14 @@ impl InstrumentTerms {
         if underlying_price.coefficient() < 0 {
             return Err("negative underlying price".into());
         }
-        let difference = match kind {
-            OptionKind::Call => underlying_price.checked_sub(strike),
-            OptionKind::Put => strike.checked_sub(underlying_price),
+        let (long, short) = match kind {
+            OptionKind::Call => (underlying_price, strike),
+            OptionKind::Put => (strike, underlying_price),
         };
-        difference
-            .map(|v| v.max(Decimal::default()))
-            .map_err(|e| e.to_string())
+        if long <= short {
+            return Ok(Decimal::default());
+        }
+        Ok(long.checked_sub(short)?)
     }
 
     pub(crate) fn compatible(&self, next: &Self) -> bool {
@@ -198,6 +197,31 @@ impl InstrumentTerms {
                 && self.version < next.version
                 && same_contract
                 && (!self.margined() || self.tick_size == next.tick_size))
+    }
+}
+
+/// The integer number of ticks can exceed Decimal's coefficient range
+/// even when both the quoted price and the cash amount fit.
+enum TickCount {
+    Native(i128),
+    Wide(BigInt),
+}
+
+impl TickCount {
+    fn amount(self, value: Decimal, quantity: u64) -> Result<Decimal, DecimalError> {
+        let count = match self {
+            Self::Native(n) => {
+                if let Some(total) = n
+                    .checked_mul(value.coefficient())
+                    .and_then(|unit| unit.checked_mul(quantity.into()))
+                {
+                    return Decimal::new(total, value.scale());
+                }
+                BigInt::from(n)
+            }
+            Self::Wide(n) => n,
+        };
+        Decimal::from_wide(count * value.coefficient() * quantity, value.scale())
     }
 }
 
