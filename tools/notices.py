@@ -2,7 +2,10 @@
 
 import argparse
 import json
+import os
+import stat
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,6 +114,28 @@ def notices():
     return "\n".join(index) + "\n"
 
 
+def write_notices(output):
+    """A failed refresh keeps the last reviewed notices intact."""
+    mode = stat.S_IMODE(OUT.stat().st_mode) if OUT.exists() else 0o644
+    fd, temporary = tempfile.mkstemp(dir=OUT.parent)
+    try:
+        with os.fdopen(fd, "wb") as target:
+            os.chmod(temporary, mode)
+            target.write(output.encode("utf-8"))
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, OUT)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    if os.name == "posix":
+        directory = os.open(OUT.parent, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
@@ -122,4 +147,4 @@ if __name__ == "__main__":
                 "Run python tools/notices.py and review the updated notices"
             )
     else:
-        OUT.write_bytes(output.encode("utf-8"))
+        write_notices(output)
