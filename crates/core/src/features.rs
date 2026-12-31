@@ -203,16 +203,17 @@ impl FeatureCalculator for FeatureState {
             Some((previous, columns)) if previous == cfg => columns,
             _ => &self.schema.insert((cfg.clone(), cfg.column_names()?)).1,
         };
-        self.observations = self
+        let observations = self
             .observations
             .checked_add(1)
             .ok_or("observation overflow")?;
-        if !self.observations.is_multiple_of(cfg.every)
+        if !observations.is_multiple_of(cfg.every)
             || self
                 .last_sample
                 .zip(cfg.interval_micros)
                 .is_some_and(|(last, step)| micros.saturating_sub(last) < step)
         {
+            self.observations = observations;
             return Ok(None);
         }
         let bid = book.quotes(Side::Buy).next();
@@ -252,6 +253,7 @@ impl FeatureCalculator for FeatureState {
             };
             values.push((name, value));
         }
+        self.observations = observations;
         self.last_sample = Some(micros);
         Ok(Some(FeatureRow { values }))
     }
@@ -432,6 +434,27 @@ mod tests {
             imbalance(&book, 2).unwrap().unwrap().to_string(),
             "0.333333333333"
         );
+    }
+
+    #[test]
+    fn failed_feature_calculation_does_not_consume_a_sample_boundary() {
+        let cfg = FeatureConfig {
+            features: vec!["spread".into()],
+            every: 2,
+            ..Default::default()
+        };
+        let mut state = FeatureState::default();
+        let mut book = Book::default();
+        book.apply(&add(1, Side::Buy, "0.1", 1)).unwrap();
+        assert!(state.sample(&cfg, &book, 1).unwrap().is_none());
+        let mut extreme = book.clone();
+        extreme
+            .apply(&add(2, Side::Sell, &i128::MAX.to_string(), 1))
+            .unwrap();
+        assert!(state.sample(&cfg, &extreme, 2).is_err());
+        book.apply(&add(2, Side::Sell, "0.2", 1)).unwrap();
+        let row = state.sample(&cfg, &book, 2).unwrap().unwrap();
+        assert_eq!(row.values, [("spread", Some(0.1))]);
     }
 
     #[test]

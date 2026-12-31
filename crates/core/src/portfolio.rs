@@ -153,6 +153,10 @@ impl Portfolio {
         if order.quantity == 0 {
             return Err(ExecutionError::InvalidQuantity);
         }
+        // Callers can execute directly without BacktestEngine's config checks.
+        if config.fee_schedule.rate.coefficient() < 0 {
+            return Err(ExecutionError::InvalidPrice);
+        }
         let id = &order.instrument;
         let held = self.positions.get(id).copied().unwrap_or_default();
         if order.side == Side::Sell && order.quantity > held {
@@ -353,6 +357,22 @@ mod tests {
         p.mark(&second.instrument, d("30")).unwrap();
         assert_eq!(p.metrics().unwrap().equity, d("140"));
         assert_eq!(p.metrics().unwrap().max_drawdown, d("0.25"));
+    }
+
+    #[test]
+    fn negative_configured_fee_cannot_fund_an_unfunded_buy() {
+        let mut p = Portfolio::new(d("0"));
+        let mut cfg = ReplayConfig::default();
+        let book = depth("9", "10", 2);
+        for rate in ["-2", "-0.01"] {
+            cfg.fee_schedule.rate = d(rate);
+            assert_eq!(
+                p.execute(&order(Side::Buy, 1), None, &book, &cfg),
+                Err(ExecutionError::InvalidPrice)
+            );
+            assert_eq!(p.metrics().unwrap(), Metrics::default());
+            assert!(p.positions().is_empty());
+        }
     }
 
     #[test]

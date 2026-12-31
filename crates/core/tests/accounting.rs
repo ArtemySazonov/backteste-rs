@@ -247,6 +247,33 @@ fn fx_two_legs_distinct_value_dates_and_translation() {
 }
 
 #[test]
+fn later_fx_receipts_cannot_fund_an_earlier_delivery() {
+    let mut l = funded();
+    l.deposit("USD", d("20")).unwrap();
+    let fx = terms("USD", Product::Fx { base: "USD".into() });
+    let mut buy = fill("later", Side::Buy, "90", 50);
+    buy.settlement_date = 20240605;
+    buy.fee_currency = "USD".into();
+    buy.fee = d("1");
+    l.book(&fx, &buy).unwrap();
+    let mut sell = fill("earlier", Side::Sell, "92", 40);
+    sell.fee = d("2");
+    l.book(&fx, &sell).unwrap();
+    let equity = |l: &Ledger| l.equity(&BTreeMap::new(), &quotes("USD", "92")).unwrap();
+    assert_eq!((l.cash("USD"), l.available("USD")), (d("19"), d("-21")));
+    assert_eq!(l.available("RUB"), d("5498"));
+    assert_eq!(equity(&l), d("11846"));
+    l.settle(D2).unwrap();
+    assert_eq!((l.cash("USD"), l.available("USD")), (d("-21"), d("-21")));
+    assert_eq!(l.available("RUB"), d("9178"));
+    assert_eq!(equity(&l), d("11846"));
+    l.settle(buy.settlement_date).unwrap();
+    assert_eq!((l.cash("USD"), l.available("USD")), (d("29"), d("29")));
+    assert_eq!(l.cash("RUB"), d("9178"));
+    assert_eq!(equity(&l), d("11846"));
+}
+
+#[test]
 fn futures_clearing_does_not_double_count_variation_margin() {
     let mut l = funded();
     let mut t = terms(
@@ -398,6 +425,51 @@ fn futures_option_exercise_converts_the_underlying_multiplier() {
 }
 
 #[test]
+fn margined_put_assignment_reverses_futures_only_after_both_legs_validate() {
+    let mut l = funded();
+    let mut future = terms("S", Product::Future { tick_value: d("5") });
+    future.version = 2;
+    future.tick_size = d("0.5");
+    l.book(&future, &fill("short", Side::Sell, "105", 1))
+        .unwrap();
+    l.book(
+        &option(OptionKind::Put, true),
+        &fill("write", Side::Sell, "2", 2),
+    )
+    .unwrap();
+    l.record(
+        "vm",
+        LedgerEvent::Clear {
+            instrument: "O".into(),
+            price: d("4"),
+            payment_date: D1,
+        },
+    )
+    .unwrap();
+    let assignment = |underlying| LedgerEvent::Exercise {
+        instrument: "O".into(),
+        contracts: 2,
+        underlying,
+        settlement_date: D2,
+    };
+    let before = l.clone();
+    let mut stale = future.clone();
+    stale.version = 1;
+    assert!(l.record("assignment", assignment(stale)).is_err());
+    assert_eq!(l, before);
+    l.record("assignment", assignment(future)).unwrap();
+    assert_eq!((l.position("O"), l.position("S")), (0, 1));
+    assert_eq!(l.holdings()["S"].basis, d("1000"));
+    assert_eq!(l.available("RUB"), d("9960"));
+    assert_eq!(equity(&l, "S", "90"), d("9990"));
+    l.settle(D2).unwrap();
+    assert_eq!(l.holdings()["S"].settled, 1);
+    assert_eq!(l.cash("RUB"), d("10090"));
+    assert_eq!(l.balances()["RUB"].realized_pnl, d("90"));
+    assert_eq!(equity(&l, "S", "90"), d("9990"));
+}
+
+#[test]
 fn partial_sales_allocate_all_basis_on_final_close_and_are_settlement_neutral() {
     let mut l = funded();
     let t = terms("S", Product::Equity);
@@ -462,4 +534,161 @@ fn signed_basis_is_prorated_before_narrowing_large_products() {
         l.book(&t, &fill("close", close, "234", 2)).unwrap();
         assert_eq!(l.holdings()["S"].basis, d("0"));
     }
+}
+
+#[test]
+fn convenience_deposit_never_reuses_an_external_journal_id() {
+    let mut l = Ledger::default();
+    let transfer = LedgerEvent::Transfer {
+        currency: "RUB".into(),
+        amount: d("100"),
+    };
+    l.record("funding:1", transfer.clone()).unwrap();
+    l.deposit("RUB", d("100")).unwrap();
+    assert_eq!(l.cash("RUB"), d("200"));
+    assert!(!l.record("funding:1", transfer).unwrap());
+    l.deposit("USD", d("50")).unwrap();
+    assert_eq!(l.cash("USD"), d("50"));
+    assert_eq!(l.journal().len(), 3);
+    assert_eq!(
+        serde_json::from_slice::<Ledger>(&serde_json::to_vec(&l).unwrap()).unwrap(),
+        l
+    );
+}
+
+#[test]
+fn valuation_nets_large_offsetting_obligations_without_releasing_gross_payables() {
+    let mut l = Ledger::default();
+    l.deposit("RUB", d("1")).unwrap();
+    let mut t = terms("S", Product::Equity);
+    t.tick_size = d("1");
+    let price = i128::MAX.to_string();
+    l.book(&t, &fill("buy", Side::Buy, &price, 1)).unwrap();
+    l.book(&t, &fill("sell", Side::Sell, &price, 1)).unwrap();
+    let due = l.balances()["RUB"].pending[&D2];
+    assert_eq!((due.receivable, due.payable), (d(&price), d(&price)));
+    assert_eq!(l.available("RUB"), d("1").checked_sub(d(&price)).unwrap());
+    assert_eq!(equity(&l, "S", "1"), d("1"));
+    l.settle(D2).unwrap();
+    assert_eq!(l.available("RUB"), d("1"));
+    assert_eq!(equity(&l, "S", "1"), d("1"));
+}
+
+#[test]
+fn settlement_only_narrows_the_final_cash_balance() {
+    let mut l = Ledger::default();
+    let mut t = terms("S", Product::Equity);
+    t.tick_size = d("1");
+    let price = i128::MAX.to_string();
+    l.deposit("RUB", d(&price)).unwrap();
+    l.book(&t, &fill("buy", Side::Buy, &price, 1)).unwrap();
+    l.record(
+        "income",
+        LedgerEvent::Distribution {
+            instrument: "S".into(),
+            units: 1,
+            per_unit: d("0.1"),
+            payment_date: D2,
+        },
+    )
+    .unwrap();
+    assert_eq!(l.available("RUB"), d("0"));
+    assert_eq!(l.balances()["RUB"].total_cash().unwrap(), d("0.1"));
+    l.record(
+        "collateral",
+        LedgerEvent::Restrict {
+            currency: "RUB".into(),
+            amount: d("0.1"),
+        },
+    )
+    .unwrap();
+    assert_eq!(l.available("RUB"), d("-0.1"));
+    l.settle(D2).unwrap();
+    assert_eq!(l.cash("RUB"), d("0.1"));
+    assert_eq!(l.available("RUB"), d("0"));
+}
+
+#[test]
+fn settlement_overflow_rolls_back_deliveries_and_all_currencies() {
+    let mut l = Ledger::default();
+    let mut t = terms("S", Product::Equity);
+    t.tick_size = d("1");
+    let price = i128::MAX.to_string();
+    l.deposit("RUB", d("1")).unwrap();
+    l.book(&t, &fill("short", Side::Sell, &price, 1)).unwrap();
+    let mut eur = terms("E", Product::Equity);
+    eur.currency = "EUR".into();
+    l.book(&eur, &fill("buy", Side::Buy, "10", 2)).unwrap();
+    let before = l.clone();
+    assert!(l.settle(D2).is_err());
+    assert_eq!(l, before);
+    l.record(
+        "withdraw",
+        LedgerEvent::Transfer {
+            currency: "RUB".into(),
+            amount: d("-1"),
+        },
+    )
+    .unwrap();
+    l.settle(D2).unwrap();
+    assert_eq!(l.cash("RUB"), d(&price));
+    assert_eq!(l.cash("EUR"), d("-20"));
+    assert_eq!(l.holdings()["S"].settled, -1);
+    assert_eq!(l.holdings()["E"].settled, 2);
+}
+
+#[test]
+fn amortization_prorates_signed_decimal_basis_before_narrowing() {
+    for (side, remaining) in [
+        (Side::Buy, "500.00000000000000005"),
+        (Side::Sell, "-500.00000000000000005"),
+    ] {
+        let mut l = funded();
+        let mut t = terms(
+            "B",
+            Product::Bond {
+                nominal: d("1000.0000000000000001"),
+                accrued: d("0"),
+            },
+        );
+        l.book(&t, &fill("open", side, "100", 1)).unwrap();
+        t.version += 1;
+        t.product = Product::Bond {
+            nominal: d("500.00000000000000005"),
+            accrued: d("0"),
+        };
+        l.record(
+            "amortize",
+            LedgerEvent::Amortize {
+                terms: t,
+                payment_date: D2,
+            },
+        )
+        .unwrap();
+        assert_eq!(l.holdings()["B"].basis, d(remaining));
+        assert_eq!(l.balances()["RUB"].realized_pnl, d("0"));
+        assert_eq!(equity(&l, "B", "100"), d("10000"));
+    }
+}
+
+#[test]
+fn invalid_final_futures_mark_cannot_terminate_a_flat_instrument() {
+    let mut l = funded();
+    l.record(
+        "register",
+        LedgerEvent::Terms(terms("F", Product::Future { tick_value: d("1") })),
+    )
+    .unwrap();
+    let before = l.clone();
+    let expire = |price| LedgerEvent::Expire {
+        instrument: "F".into(),
+        underlying_price: d(price),
+        payment_date: D2,
+    };
+    for invalid in ["-1", "1.001"] {
+        assert!(l.record("expiry", expire(invalid)).is_err());
+        assert_eq!(l, before);
+    }
+    assert!(l.record("expiry", expire("1")).unwrap());
+    assert!(l.holdings()["F"].terminated);
 }

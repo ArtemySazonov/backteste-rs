@@ -104,7 +104,14 @@ impl Transaction {
             } => {
                 let p = self.active(instrument)?;
                 let price = match p.terms.product {
-                    Product::Future { .. } => *underlying_price,
+                    Product::Future { .. } => {
+                        // A flat account still records a final clearing mark.
+                        // There is no closing trade to validate it in that case.
+                        if p.quantity == 0 {
+                            p.terms.notional(*underlying_price, 1)?;
+                        }
+                        *underlying_price
+                    }
                     Product::Option { .. } => p.terms.intrinsic(*underlying_price)?,
                     _ => return Err("expected derivative".into()),
                 };
@@ -136,16 +143,20 @@ impl Transaction {
         }
         let mut settled = Vec::new();
         for (code, b) in &mut self.state.balances {
+            let first = settled.len();
             while b
                 .pending
                 .first_key_value()
                 .is_some_and(|(&day, _)| day <= through)
             {
                 let (day, due) = b.pending.pop_first().ok_or("missing settlement")?;
-                let net = due.receivable.checked_sub(due.payable)?;
-                b.settled = b.settled.checked_add(net)?;
                 settled.push((code.clone(), day, due));
             }
+            b.settled = b.settled.checked_net(
+                settled[first..]
+                    .iter()
+                    .map(|(_, _, due)| (due.receivable, due.payable)),
+            )?;
         }
         for (code, day, due) in settled {
             self.post(
@@ -223,7 +234,7 @@ impl Transaction {
         }
         let principal = old.checked_sub(*next)?;
         let amount = principal.checked_mul(Decimal::new(p.quantity.into(), 0)?)?;
-        let released = p.basis.checked_mul(principal)?.checked_div(*old, 18)?;
+        let released = p.basis.checked_mul_div(principal, *old, 18)?;
         let realized = amount.checked_sub(released)?;
         p.basis = p.basis.checked_sub(released)?;
         p.terms = terms.clone();
