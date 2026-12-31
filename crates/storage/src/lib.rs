@@ -3,9 +3,11 @@
 pub mod alternative;
 pub mod history;
 pub mod pipeline;
+mod publication;
 pub mod session;
 mod stream;
 mod table;
+pub use publication::{prepare_parent, publish_directory, publish_staged_directory};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -46,7 +48,7 @@ impl<'a> Output<'a> {
         let destination = std::path::absolute(path).map_err(error)?;
         check_destination(&destination)?;
         let parent = destination.parent().ok_or("missing output parent")?;
-        fs::create_dir_all(parent).map_err(error)?;
+        prepare_parent(parent).map_err(error)?;
         let stage = tempfile::Builder::new()
             .prefix(".backteste-")
             .tempdir_in(parent)
@@ -111,9 +113,8 @@ impl<'a> Output<'a> {
         let file = fs::File::create_new(self.stage.path().join("summary.json")).map_err(error)?;
         serde_json::to_writer_pretty(&file, &summary).map_err(error)?;
         file.sync_all().map_err(error)?;
-        publish(self.stage.path(), &self.destination)?;
-        let _ = self.stage.keep();
-        Ok(())
+        drop(file);
+        publish_directory(self.stage, &self.destination).map_err(error)
     }
 }
 
@@ -123,18 +124,6 @@ fn check_destination(path: &Path) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(error(e)),
     }
-}
-
-fn publish(stage: &Path, destination: &Path) -> Result<(), String> {
-    check_destination(destination)?;
-    // std::fs::rename can overwrite a concurrently created empty directory.
-    #[cfg(any(target_os = "linux", target_vendor = "apple", target_os = "android"))]
-    {
-        use rustix::fs::{renameat_with, RenameFlags, CWD};
-        renameat_with(CWD, stage, CWD, destination, RenameFlags::NOREPLACE).map_err(error)
-    }
-    #[cfg(not(any(target_os = "linux", target_vendor = "apple", target_os = "android")))]
-    fs::rename(stage, destination).map_err(error)
 }
 
 fn error(e: impl std::fmt::Display) -> String {

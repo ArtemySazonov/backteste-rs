@@ -1,7 +1,7 @@
 //! Date discovery shared by replay, feature export and the history fork.
 use super::history::HistoryReader;
 use backteste_rs_core::{BacktestEngine, EventSource};
-use backteste_rs_moex::{discover, validate_date, Session};
+use backteste_rs_moex::{discover, validate_date, InputVersion, Session};
 use std::path::{Path, PathBuf};
 
 pub fn is_history(path: &Path) -> bool {
@@ -26,7 +26,12 @@ pub struct Day {
     pub date: String,
     pub path: PathBuf,
     pub member: Option<String>,
-    moex: Option<Session>,
+    source: Source,
+}
+
+enum Source {
+    Moex(Session),
+    History(InputVersion),
 }
 
 pub fn days(paths: &[PathBuf]) -> Result<Vec<Day>, String> {
@@ -34,12 +39,13 @@ pub fn days(paths: &[PathBuf]) -> Result<Vec<Day>, String> {
     let mut logs = Vec::new();
     for path in paths {
         if is_history(path) {
-            let reader = HistoryReader::open(path)?;
+            let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+            let reader = HistoryReader::open(&path)?;
             list.push(Day {
                 date: reader.date().to_owned(),
-                path: path.clone(),
+                path,
                 member: None,
-                moex: None,
+                source: Source::History(reader.version),
             });
         } else {
             logs.push(path.clone());
@@ -51,7 +57,7 @@ pub fn days(paths: &[PathBuf]) -> Result<Vec<Day>, String> {
                 date: session.date.clone(),
                 path: session.path.clone(),
                 member: session.member.clone(),
-                moex: Some(session),
+                source: Source::Moex(session),
             });
         }
     }
@@ -90,18 +96,29 @@ impl Day {
         until: Option<u64>,
         consume: impl FnOnce(&mut dyn EventSource) -> Result<T, String>,
     ) -> Result<T, String> {
-        if let Some(session) = &self.moex {
-            return match until {
+        if until.is_some_and(|time| time >= 86_400_000_000) {
+            return Err("cutoff outside session day".into());
+        }
+        match &self.source {
+            Source::Moex(session) => match until {
                 Some(time) => session.replay_through(time, consume),
                 None => session.replay(consume),
-            };
+            },
+            Source::History(version) => {
+                let inner = HistoryReader::open(&self.path)?;
+                if inner.date() != self.date || inner.version != *version {
+                    return Err(format!("{}: history changed after discovery", self.label()));
+                }
+                let mut reader = inner.through(until);
+                let result = consume(&mut reader).map_err(|e| source_error(&self.label(), e))?;
+                // Match plain and ZIP sessions. A callback may stop just before
+                // EOF, but cannot skip records or swallow a sticky reader error.
+                if reader.next_event().map_err(|e| e.0)?.is_some() {
+                    return Err(format!("{}: session stopped before EOF", self.label()));
+                }
+                Ok(result)
+            }
         }
-        let inner = HistoryReader::open(&self.path)?;
-        if inner.date() != self.date {
-            return Err("history date changed after discovery".into());
-        }
-        let mut reader = inner.through(until);
-        consume(&mut reader).map_err(|e| source_error(&self.label(), e))
     }
 }
 

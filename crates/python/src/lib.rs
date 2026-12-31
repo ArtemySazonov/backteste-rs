@@ -94,9 +94,15 @@ fn transform_batch(
     }
     for key in dict.keys() {
         let name = key.extract::<String>()?;
-        if name.trim().is_empty() || name == "date" || batch.column_by_name(&name).is_some() {
+        // Arrow C field names are NUL-terminated. Reject any name whose
+        // suffix would be lost before the cross-batch schema check.
+        if name.trim().is_empty()
+            || name.contains('\0')
+            || name == "date"
+            || batch.column_by_name(&name).is_some()
+        {
             return Err(invalid(format!(
-                "invalid or duplicate feature column {name}"
+                "invalid or duplicate feature column {name:?}"
             )));
         }
     }

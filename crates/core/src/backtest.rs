@@ -160,6 +160,11 @@ impl BacktestEngine {
     pub fn stats(&self) -> RunStats {
         self.stats
     }
+    /// Whether a workflow requiring a fresh engine may start. Even a replay
+    /// with zero events advances the session used by first-day strategies.
+    pub fn is_fresh(&self) -> bool {
+        !self.poisoned && self.sessions == 0 && self.stats == RunStats::default()
+    }
     pub fn rejections(&self) -> &[(u64, MarketOrder, ExecutionError)] {
         &self.rejections
     }
@@ -357,7 +362,7 @@ impl BacktestEngine {
         if self.poisoned {
             return Err(RunError::Poisoned);
         }
-        if self.stats != RunStats::default() {
+        if !self.is_fresh() {
             return Err(RunError::Config(ConfigError(
                 "load_state requires a fresh engine".into(),
             )));

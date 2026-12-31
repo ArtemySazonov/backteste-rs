@@ -10,7 +10,7 @@ use backteste_rs_core::{
 use csv_core::{ReadRecordResult, Reader};
 
 mod sessions;
-pub use sessions::{discover, validate_date, Session};
+pub use sessions::{discover, validate_date, InputVersion, Session};
 
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 
@@ -219,8 +219,9 @@ fn parse_record(
 ) -> Result<OrderEvent, String> {
     let field = |index: usize| record[index].trim();
     let _source_no = parse_u64(field(0), "NO")?;
-    let instrument = field(1);
-    if instrument.is_empty() {
+    // SECCODE is opaque. Trimming it can merge two independent order books.
+    let instrument = record[1];
+    if instrument.trim().is_empty() {
         return Err("SECCODE is empty".into());
     }
     let side = match field(2) {

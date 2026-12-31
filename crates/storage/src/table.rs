@@ -228,10 +228,19 @@ impl<'a> Table<'a> {
         )
         .map_err(error)?;
         let batch = if let Some(transform) = &mut self.transform {
-            let native = batch.schema();
-            let result = transform(batch)?;
+            // Arrow clones share buffers. Appending columns normally requires
+            // only pointer comparisons, even for large batches.
+            let result = transform(batch.clone())?;
             if result.num_rows() != self.rows
-                || !result.schema_ref().fields().starts_with(native.fields())
+                || !result
+                    .schema_ref()
+                    .fields()
+                    .starts_with(batch.schema_ref().fields())
+                || batch
+                    .columns()
+                    .iter()
+                    .zip(result.columns())
+                    .any(|(a, b)| !Arc::ptr_eq(a, b) && a.as_ref() != b.as_ref())
             {
                 return Err("feature transform must preserve row count and native columns".into());
             }

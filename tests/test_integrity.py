@@ -1,6 +1,7 @@
 """Financial and file-format contracts across the installed Python boundary."""
 
 import json
+import os
 import unittest
 from decimal import ROUND_DOWN, Decimal, localcontext
 from pathlib import Path
@@ -69,6 +70,125 @@ class IntegrityTests(unittest.TestCase):
             with self.subTest(indices=indices):
                 self.reject_history(table.take(indices), "nonconsecutive NO")
 
+    def test_feature_callback_cannot_redirect_a_later_relative_input(self):
+        first = self.source("1,X,S,100000000,1,1,100,2,,\n")
+        second = self.root / "OrderLog20240301.txt"
+        second.write_text(HEADER + "1,X,S,100000000,1,1,101,2,,\n")
+        other = self.root / "other"
+        other.mkdir()
+        (other / second.name).write_text(HEADER + "1,X,S,100000000,1,1,999,2,,\n")
+
+        def analysis(batch):
+            os.chdir(other)
+            return {"observed_seq": batch["seq"]}
+
+        backtest = engine(strategies=[bt.Strategy("once_after_events", 2, "X", "buy", 1)])
+        before = Path.cwd()
+        try:
+            os.chdir(self.root)
+            report = backtest.run_archives(
+                [first.name, second.name],
+                self.output.name,
+                bt.FeatureConfig(INSTRUMENTS, batch_size=1),
+                analysis,
+            )
+        finally:
+            os.chdir(before)
+        self.assertEqual(report.final_cash_rub, "899")
+        self.assertEqual(pq.read_table(self.output / "fills")["price"].to_pylist(), ["101"])
+
+    def test_header_only_replay_cannot_silently_expire_a_first_day_twap(self):
+        empty = self.root / "header.txt"
+        empty.write_text(HEADER)
+        day = self.source(
+            "1,X,S,100000000,1,1,100,10,,\n"
+            "2,X,B,100000001,2,1,99,10,,\n"
+        )
+        plan = bt.Strategy.twap(
+            "X", "buy", 1, start="100000000", end="100100000", slices=1
+        )
+        control = engine(strategies=[plan]).run_archives([day], self.root / "control")
+        self.assertEqual((control.execution_count, control.final_cash_rub), (1, "900"))
+        reused = engine(strategies=[plan])
+        self.assertEqual(reused.run(empty).event_count, 0)
+        with self.assertRaisesRegex(RuntimeError, "fresh engine"):
+            reused.run_archives([day], self.output)
+        self.assertFalse(self.output.exists())
+        with self.assertRaisesRegex(RuntimeError, "fresh engine"):
+            reused.load_until([day], DATE, CUTOFF)
+
+    def test_replacing_a_discovered_session_aborts_before_trading_on_new_data(self):
+        first = self.source("1,X,S,100000000,1,1,100,2,,\n")
+        for kind in ["plain", "parquet"]:
+            with self.subTest(kind=kind):
+                output = self.root / f"results-{kind}"
+                second = self.root / "OrderLog20240301.txt"
+                replacement = self.root / "other" / second.name
+                replacement.parent.mkdir(exist_ok=True)
+                for path, price in [(second, 101), (replacement, 999)]:
+                    path.write_text(HEADER + f"1,X,S,100000000,1,1,{price},2,,\n")
+                    if kind == "parquet":
+                        with bt.AlternativeHistory(
+                            [path], "20240301", CUTOFF, INSTRUMENTS, path.with_suffix(".parquet")
+                        ):
+                            pass
+                if kind == "parquet":
+                    second = second.with_suffix(".parquet")
+                    replacement = replacement.with_suffix(".parquet")
+                else:
+                    self.assertEqual(second.stat().st_size, replacement.stat().st_size)
+                os.utime(
+                    replacement,
+                    ns=(replacement.stat().st_atime_ns, second.stat().st_mtime_ns + 2_000_000_000),
+                )
+
+                def analysis(batch):
+                    if batch["seq"][0].as_py() == 1:
+                        replacement.replace(second)
+                    return {"observed_seq": batch["seq"]}
+
+                backtest = engine(strategies=[bt.Strategy("once_after_events", 2, "X", "buy", 1)])
+                with self.assertRaisesRegex(RuntimeError, "changed after discovery"):
+                    backtest.run_archives(
+                        [first, second],
+                        output,
+                        bt.FeatureConfig(INSTRUMENTS, batch_size=1),
+                        analysis,
+                    )
+                self.assertFalse(output.exists())
+                self.assertFalse(list(self.root.glob(".backteste-*")))
+                with self.assertRaisesRegex(RuntimeError, "Unavailable"):
+                    backtest.submit_market_order(bt.MarketOrder("X", "buy", 1))
+
+    def test_discarded_history_suffix_still_belongs_to_the_same_session(self):
+        src = self.source("1,X,S,100000000,10,1,100,10,,\n")
+        full = self.root / "complete.parquet"
+        with bt.AlternativeHistory([src], DATE, CUTOFF, INSTRUMENTS, full) as branch:
+            branch.submit(bt.OrderCommand.limit("100003000", "X", "sell", 11, 5, "105"))
+        table = pq.read_table(full)
+        bad = self.root / "damaged.parquet"
+        for field, value in [
+            ("session_date", "20240301"),
+            ("cutoff_micros", 1),
+            ("TIME", "100003000"),
+        ]:
+            with self.subTest(field=field):
+                index = table.schema.get_field_index(field)
+                values = table[field].to_pylist()
+                values[1] = value
+                column = pa.array(values, type=table.field(index).type)
+                altered = table.set_column(index, table.field(index), column)
+                pq.write_table(altered, bad, row_group_size=1, compression="zstd")
+                diagnostic = f"row 2: .*{field}"
+                with self.assertRaisesRegex(RuntimeError, diagnostic):
+                    engine().load_until([bad], DATE, CUTOFF)
+                with (
+                    self.assertRaisesRegex(RuntimeError, diagnostic),
+                    bt.AlternativeHistory([bad], DATE, CUTOFF, INSTRUMENTS, self.branch),
+                ):
+                    pass
+                self.assertFalse(self.branch.exists())
+
     def test_generated_trade_legs_have_one_origin_even_across_row_groups(self):
         src = self.source("1,X,S,100000000,10,1,100,10,,\n")
         full = self.root / "complete.parquet"
@@ -99,6 +219,23 @@ class IntegrityTests(unittest.TestCase):
                         engine().run_archives([zipped], self.output)
                     self.assertFalse(self.output.exists())
                     self.assertEqual(original, zipped.read_bytes())
+
+    def test_opaque_symbols_keep_separate_liquidity(self):
+        src = self.source(
+            "1,X,S,100000000,10,1,100,2,,\n"
+            '2," X ",S,100000001,12,1,10,5,,\n'
+            "3,X,B,100000002,13,1,99,5,,\n"
+        )
+        backtest = engine(strategies=[bt.Strategy("once_after_events", 2, "X", "buy", 1)])
+        report = backtest.run_archives([src], self.output)
+        self.assertEqual(report.final_cash_rub, "900")
+        self.assertEqual((report.event_count, report.skipped_count), (2, 1))
+        with bt.AlternativeHistory(
+            [src], DATE, CUTOFF, [*INSTRUMENTS, (" X ", 6, 0)], self.branch
+        ) as history:
+            self.assertEqual(history.snapshot(" X ").asks[0].price, "10")
+            self.assertEqual(history.snapshot("X").asks[0].price, "100")
+        self.assertEqual(pq.read_table(self.branch)["SECCODE"].to_pylist(), ["X", " X ", "X"])
 
     def test_skipped_symbol_cannot_hide_a_regressing_timestamp(self):
         src = self.source(
@@ -153,6 +290,21 @@ class IntegrityTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "timestamp overflow in bad"):
             bt.calculate_features([src], cfg, bad, overflow)
         self.assertFalse(bad.exists())
+
+    def test_arrow_field_names_must_survive_the_c_interface(self):
+        src = self.source(
+            "1,X,S,100000000,10,1,100,10,,\n"
+            "2,X,B,100000001,12,1,99,10,,\n"
+        )
+
+        def amounts(batch):
+            units = "RUB" if batch["seq"][0].as_py() == 1 else "USD"
+            return {f"amount\0{units}": batch["seq"]}
+
+        cfg = bt.FeatureConfig(INSTRUMENTS, batch_size=1)
+        with self.assertRaisesRegex(RuntimeError, "feature column"):
+            bt.calculate_features([src], cfg, self.output, amounts)
+        self.assertEqual(list(self.root.iterdir()), [src])
 
     def test_partial_sale_with_wide_basis_matches_an_independent_decimal_ledger(self):
         src = self.source(

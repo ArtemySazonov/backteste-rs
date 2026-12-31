@@ -19,12 +19,27 @@ pub struct Summary {
     pub metrics: Option<Metrics>,
 }
 
+// A short final feature batch is flushed after run_session returns. Its
+// transform can still fail or unwind before publication completes.
+struct ArchiveRun<'a> {
+    engine: &'a mut BacktestEngine,
+    published: bool,
+}
+
+impl Drop for ArchiveRun<'_> {
+    fn drop(&mut self) {
+        if !self.published {
+            self.engine.invalidate();
+        }
+    }
+}
+
 pub fn run_archives<'a>(
     engine: &mut BacktestEngine,
     job: ArchiveJob<'_>,
     transform: Option<&'a mut Transform<'a>>,
 ) -> Result<Summary, String> {
-    if engine.stats() != RunStats::default() {
+    if !engine.is_fresh() {
         return Err("archive replay requires a fresh engine".into());
     }
     if let Some(features) = job.features {
@@ -37,7 +52,12 @@ pub fn run_archives<'a>(
     let custom_features = transform.is_some();
     let mut out = Output::new(job.output_dir, job.batch_size, transform)?;
     out.quote_only = engine.quote_only();
+    let mut run = ArchiveRun {
+        engine,
+        published: false,
+    };
     let result = (|| {
+        let engine = &mut *run.engine;
         let mut sources = Vec::new();
         for session in sessions {
             out.start_day(&session.date)?;
@@ -137,8 +157,6 @@ pub fn run_archives<'a>(
         }))?;
         Ok(Summary { stats, metrics })
     })();
-    if result.is_err() {
-        engine.invalidate();
-    }
+    run.published = result.is_ok();
     result
 }
