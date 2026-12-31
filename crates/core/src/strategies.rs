@@ -55,11 +55,24 @@ impl std::fmt::Display for ConfigError {
 }
 impl std::error::Error for ConfigError {}
 
+impl StrategySpec {
+    pub(crate) fn validate(&self) -> Result<(), ConfigError> {
+        if self.kind != "once_after_events"
+            || self.after_events == 0
+            || self.quantity == 0
+            || self.instrument.0.trim().is_empty()
+        {
+            return Err(ConfigError(
+                "expected once_after_events with a symbol and positive count and quantity".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl StrategyFactory {
     pub fn build(spec: StrategySpec) -> Result<Box<dyn RustStrategy>, ConfigError> {
-        if spec.kind != "once_after_events" || spec.quantity == 0 {
-            return Err(ConfigError("unsupported strategy or zero quantity".into()));
-        }
+        spec.validate()?;
         Ok(Box::new(OnceAfter { spec, fired: false }))
     }
 }
@@ -130,6 +143,9 @@ impl ImbalanceStrategy {
         threshold: Decimal,
         quantity: u64,
     ) -> Result<Self, ConfigError> {
+        if instrument.0.trim().is_empty() {
+            return Err(ConfigError("empty instrument".into()));
+        }
         if depth == 0
             || quantity == 0
             || threshold <= Decimal::default()

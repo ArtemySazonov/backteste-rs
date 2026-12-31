@@ -1,3 +1,4 @@
+mod strategy_config;
 use super::*;
 fn dec(text: &str) -> Decimal {
     text.parse().unwrap()

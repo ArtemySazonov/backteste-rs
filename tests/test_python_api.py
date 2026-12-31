@@ -10,6 +10,13 @@ HEADER = "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE
 
 
 class PythonApiTests(unittest.TestCase):
+    def test_empty_instrument_rejected_at_strategy_construction(self):
+        for symbol in ("", "  "):
+            with self.assertRaises(ValueError):
+                backteste_rs.Strategy.imbalance(symbol, 1, "0.5", 1)
+            with self.assertRaises(ValueError):
+                backteste_rs.Strategy("once_after_events", 1, symbol, "buy", 1)
+
     def test_completed_trade_pair_limit_is_configurable_and_positive(self):
         config = backteste_rs.BacktestConfig(
             [("AAA", 2, 0)], "1000", completed_trade_pair_limit=7

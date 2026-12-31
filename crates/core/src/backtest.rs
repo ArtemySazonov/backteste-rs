@@ -115,12 +115,9 @@ impl BacktestEngine {
             max_live_orders: 5_000_000,
         };
         for spec in &engine.config.strategies {
-            if spec.kind != "once_after_events"
-                || spec.after_events == 0
-                || spec.quantity == 0
-                || !engine.replay.books.contains_key(&spec.instrument)
-            {
-                return Err(ConfigError("invalid strategy".into()));
+            spec.validate()?;
+            if !engine.replay.books.contains_key(&spec.instrument) {
+                return Err(ConfigError("unconfigured strategy instrument".into()));
             }
             engine.strategies.push(Box::new(AfterEvents {
                 count: spec.after_events,
