@@ -91,6 +91,30 @@ impl EventSource for Source {
 }
 
 #[test]
+fn filtered_reconstruction_preserves_the_physical_cursor_without_importing_depth() {
+    let first = event(1, "X", Side::Sell, 1, OrderAction::Add, "9", 1, None);
+    let mut skipped = event(5, "Y", Side::Buy, 2, OrderAction::Add, "10", 2, None);
+    skipped.timestamp.micros_since_midnight += 1;
+    for (seq, delta, cause) in [(5, 1, "Sequence"), (6, 0, "Timestamp"), (6, 1, "")] {
+        let mut next = event(seq, "X", Side::Sell, 3, OrderAction::Add, "9", 2, None);
+        next.timestamp.micros_since_midnight += delta;
+        let mut engine = BacktestEngine::new(config("0")).unwrap();
+        let result = engine.load_state(&mut Source(vec![first.clone(), skipped.clone(), next]));
+        assert_eq!(engine.stats().skipped, 1);
+        if cause.is_empty() {
+            assert_eq!(result, Ok(2));
+            let book = engine.snapshot(&first.instrument).unwrap();
+            assert!(book.bids.is_empty());
+            assert_eq!(book.asks[0].visible, 3);
+        } else {
+            assert!(matches!(result, Err(RunError::Source(e)) if e.contains(cause)));
+            assert!(engine.snapshot(&first.instrument).is_none());
+            assert_eq!(engine.stats().event_count, 1);
+        }
+    }
+}
+
+#[test]
 fn continuation_rejects_a_reader_that_would_drop_the_first_future_add() {
     let cfg = config("0");
     let mut unbounded = Source(vec![event(
@@ -604,6 +628,50 @@ fn live_order_cap_releases_on_cancel_and_poison_stops_future_orders() {
         Err(ExecutionError::Unavailable)
     );
     assert!(engine.snapshot(&InstrumentId("X".into())).is_none());
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn unwinding_after_a_fill_cannot_leave_a_tradable_partial_run() {
+    struct BrokenCallback(Option<Request>);
+    impl NativeStrategy for BrokenCallback {
+        fn decide(&mut self, _: &Observation<'_>) -> Result<Option<Request>, String> {
+            Ok(self.0.take())
+        }
+        fn on_execution(&mut self, _: &Request, _: Result<&ExecutionReport, &ExecutionError>) {
+            panic!("interrupted before report publication")
+        }
+    }
+
+    let order = MarketOrder {
+        instrument: InstrumentId("X".into()),
+        side: Side::Buy,
+        quantity: 1,
+    };
+    let mut engine = BacktestEngine::new(config("100")).unwrap();
+    engine.add_strategy(BrokenCallback(Some(Request {
+        order: order.clone(),
+        limit: None,
+    })));
+    let source = Source(vec![event(
+        1,
+        "X",
+        Side::Sell,
+        1,
+        OrderAction::Add,
+        "10",
+        2,
+        None,
+    )]);
+    let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.run(source)));
+    assert!(aborted.is_err());
+    assert_eq!(engine.stats().executed, 1);
+    assert_eq!(
+        engine.submit_market_order(order.clone()),
+        Err(ExecutionError::Unavailable)
+    );
+    assert!(engine.snapshot(&order.instrument).is_none());
+    assert_eq!(engine.run(Source(vec![])), Err(RunError::Poisoned));
 }
 
 #[test]

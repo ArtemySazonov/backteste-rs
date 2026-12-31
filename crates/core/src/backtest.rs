@@ -213,6 +213,9 @@ impl BacktestEngine {
         order: MarketOrder,
         limit: Option<Decimal>,
     ) -> Result<ExecutionReport, ExecutionError> {
+        if self.poisoned {
+            return Err(ExecutionError::Unavailable);
+        }
         let report = self.execute(&order, limit, true)?;
         self.executions.push(report.clone());
         Ok(report)
@@ -223,7 +226,7 @@ impl BacktestEngine {
         limit: Option<Decimal>,
         retain: bool,
     ) -> Result<ExecutionReport, ExecutionError> {
-        if self.poisoned || !self.replay.ready() {
+        if !self.replay.ready() {
             return Err(ExecutionError::Unavailable);
         }
         if retain
@@ -361,7 +364,11 @@ impl BacktestEngine {
         }
         self.poisoned = true;
         while let Some(event) = source.next_event().map_err(RunError::Feed)? {
-            if !self.replay.books.contains_key(&event.instrument) {
+            if self
+                .replay
+                .skip_unselected(&event)
+                .map_err(RunError::Source)?
+            {
                 self.stats.skipped += 1;
                 continue;
             }
@@ -425,9 +432,12 @@ impl BacktestEngine {
         if self.poisoned {
             return Err(RunError::Poisoned);
         }
-        let result = self.consume::<F>(source, sink, features, filter);
-        self.poisoned = result.is_err();
-        result
+        // A callback can unwind after a fill and before its report is written.
+        // Keep external orders disabled until the whole run succeeds.
+        self.poisoned = true;
+        self.consume::<F>(source, sink, features, filter)?;
+        self.poisoned = false;
+        Ok(())
     }
 
     fn consume<F: FeatureCalculator>(
@@ -451,7 +461,7 @@ impl BacktestEngine {
         let mut dirty = Vec::new();
         let mut last_equity = None;
         while let Some(e) = source.next_event().map_err(RunError::Feed)? {
-            if filter && !self.replay.books.contains_key(&e.instrument) {
+            if filter && self.replay.skip_unselected(&e).map_err(RunError::Source)? {
                 self.stats.skipped += 1;
                 continue;
             }

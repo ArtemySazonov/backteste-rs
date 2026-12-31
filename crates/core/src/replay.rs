@@ -5,13 +5,37 @@ use std::collections::HashSet;
 
 type TradeKey = (InstrumentId, TradeId);
 
+/// Physical sequencing includes filtered records. The observation clock and
+/// per-instrument book sequences still belong to selected events only.
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct SourcePosition {
+    pub sequence: EventSeq,
+    micros: u64,
+}
+
+impl SourcePosition {
+    pub fn next(self, event: &OrderEvent) -> Result<Self, RunError> {
+        if event.sequence <= self.sequence {
+            return Err(RunError::Book(BookError::Sequence));
+        }
+        let micros = event.timestamp.micros_since_midnight;
+        if micros < self.micros || micros >= 86_400_000_000 {
+            return Err(RunError::Timestamp);
+        }
+        Ok(Self {
+            sequence: event.sequence,
+            micros,
+        })
+    }
+}
+
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Replay {
     pub books: HashMap<InstrumentId, Book>,
     pending: HashMap<TradeKey, (Side, u64, Decimal, bool)>,
     pub trade_price_anomalies: u64,
     completed: HashSet<TradeKey>,
-    sequence: Option<EventSeq>,
+    position: SourcePosition,
     pub micros: u64,
     live_orders: usize,
 }
@@ -29,7 +53,7 @@ impl Replay {
                 || i.quantity_scale > MAX_DECIMAL_SCALE
                 || replay
                     .books
-                    .insert(i.id.clone(), Book::with_backend(backend)?)
+                    .insert(i.id.clone(), Book::for_instrument(i.id.clone(), backend)?)
                     .is_some()
             {
                 return Err(ConfigError("invalid or duplicate instrument".into()));
@@ -40,11 +64,22 @@ impl Replay {
 
     /// The branch uses dense output numbering. The unmodified source must
     /// resume after the last physical sequence, including any skipped rows.
-    pub(crate) fn fork_source(&self, physical: EventSeq) -> Self {
+    pub(crate) fn fork_source(&self, position: SourcePosition) -> Self {
         Self {
-            sequence: Some(physical),
+            position,
             ..self.clone()
         }
+    }
+
+    pub fn skip_unselected(&mut self, event: &OrderEvent) -> Result<bool, String> {
+        if self.books.contains_key(&event.instrument) {
+            return Ok(false);
+        }
+        self.position = self
+            .position
+            .next(event)
+            .map_err(|cause| self.describe_error(event, cause))?;
+        Ok(true)
     }
 
     pub fn describe_error(&self, event: &OrderEvent, cause: RunError) -> String {
@@ -99,14 +134,7 @@ impl Replay {
         cfg: &ReplayConfig,
         max_live_orders: usize,
     ) -> Result<bool, RunError> {
-        if self.sequence.is_some_and(|s| event.sequence <= s) {
-            return Err(RunError::Book(BookError::Sequence));
-        }
-        if event.timestamp.micros_since_midnight < self.micros
-            || event.timestamp.micros_since_midnight >= 86_400_000_000
-        {
-            return Err(RunError::Timestamp);
-        }
+        let next = self.position.next(event)?;
         let book = self
             .books
             .get_mut(&event.instrument)
@@ -166,8 +194,8 @@ impl Replay {
             book.apply(event).map_err(RunError::Book)?;
         }
         self.live_orders = self.live_orders - previous_count + book.order_count();
-        self.sequence = Some(event.sequence);
-        self.micros = event.timestamp.micros_since_midnight;
+        self.position = next;
+        self.micros = next.micros;
         Ok(completed)
     }
 }

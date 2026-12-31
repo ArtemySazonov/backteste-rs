@@ -43,6 +43,106 @@ fn leg(row: &OrderEvent, seq: u64) -> OrderEvent {
 }
 
 #[test]
+fn configured_book_rejects_other_instruments_even_before_first_quote() {
+    let mut feed = feed();
+    let first = add(1, Side::Sell, "10", 2);
+    for _ in 0..2 {
+        let book = feed.book(&first.instrument).unwrap();
+        let mut order = MarketOrder {
+            instrument: InstrumentId("OTHER".into()),
+            side: Side::Buy,
+            quantity: 1,
+        };
+        assert_eq!(
+            quote(&order, None, book),
+            Err(ExecutionError::UnknownInstrument)
+        );
+        assert_eq!(book.instrument(), Some(&first.instrument));
+        order.instrument = first.instrument.clone();
+        assert_eq!(quote(&order, None, book).unwrap().remainder, 1);
+        feed.apply(&first).unwrap();
+        feed.reset_day().unwrap();
+    }
+}
+
+#[test]
+fn selected_replay_preserves_pending_pairs_and_resets_the_source_each_day() {
+    let mut engine = feed();
+    let bid = add(1, Side::Buy, "10", 3);
+    let ask = add(2, Side::Sell, "10", 2);
+    let mut skipped = leg(&ask, 9);
+    skipped.instrument = InstrumentId("OTHER".into());
+    for _ in 0..2 {
+        engine.apply(&bid).unwrap();
+        engine.apply_selected(&ask).unwrap().unwrap();
+        let pending = engine.apply_selected(&leg(&bid, 3)).unwrap().unwrap();
+        assert!(!pending.ready);
+        assert_eq!(engine.apply_selected(&skipped), Ok(None));
+        assert!(engine.book(&bid.instrument).is_none());
+        let done = engine.apply_selected(&leg(&ask, 10)).unwrap().unwrap();
+        assert!(done.ready && done.completed_trade && done.observe);
+        assert_eq!(
+            engine
+                .book(&bid.instrument)
+                .unwrap()
+                .best_bid()
+                .unwrap()
+                .visible,
+            1
+        );
+        assert!(engine.book(&skipped.instrument).is_none());
+        engine.reset_day().unwrap();
+    }
+    assert!(engine.apply(&skipped).unwrap_err().contains("InvalidEvent"));
+}
+
+#[test]
+fn selected_replay_poisoning_covers_both_sides_of_a_filtered_row() {
+    let row = add(1, Side::Buy, "10", 2);
+    let mut skipped = row.clone();
+    skipped.instrument = InstrumentId("OTHER".into());
+    skipped.sequence = EventSeq(4);
+    skipped.timestamp.micros_since_midnight += 1;
+    for (seq, delta, cause) in [(4, 1, "Sequence"), (5, 0, "Timestamp")] {
+        let mut engine = feed();
+        engine.apply(&row).unwrap();
+        assert_eq!(engine.apply_selected(&skipped), Ok(None));
+        assert_eq!(
+            engine.book(&row.instrument).unwrap().sequence(),
+            row.sequence
+        );
+        let mut late = add(seq, Side::Buy, "9", 1);
+        late.timestamp.micros_since_midnight += delta;
+        assert!(engine.apply(&late).unwrap_err().contains(cause));
+        assert!(engine.book(&row.instrument).is_none());
+        assert!(engine
+            .apply_selected(&skipped)
+            .unwrap_err()
+            .contains("unavailable"));
+    }
+    let mut engine = feed();
+    engine.apply(&row).unwrap();
+    skipped.timestamp.micros_since_midnight = 86_400_000_000;
+    assert!(engine
+        .apply_selected(&skipped)
+        .unwrap_err()
+        .contains("Timestamp"));
+    assert!(engine.book(&row.instrument).is_none());
+    assert!(engine.finish().is_err());
+    for mut bad in [row, skipped] {
+        bad.sequence = EventSeq(0);
+        bad.timestamp.micros_since_midnight = 0;
+        let mut engine = feed();
+        assert!(engine
+            .apply_selected(&bad)
+            .unwrap_err()
+            .contains("Sequence"));
+        assert!(engine.reset_day().is_err());
+        assert!(feed().apply(&bad).is_err());
+    }
+}
+
+#[test]
 fn incremental_barrier_observation_and_native_counters() {
     let mut engine = feed();
     let mut counters = FeatureState::default();
@@ -114,6 +214,38 @@ fn l2_and_l3_exact_signals_agree_and_invalid_feeds_expose_nothing() {
         .update_batch(103, &[(Side::Buy, d("9"), 3), (Side::Buy, d("8"), 0)])
         .is_err());
     assert!(depth.sequence().is_none());
+}
+
+#[test]
+fn l2_recovery_requires_a_current_snapshot_until_explicit_reconnect() {
+    let mut depth = L2Book::default();
+    depth.snapshot(20, &[(d("100"), 2)], &[]).unwrap();
+    assert!(depth.snapshot(19, &[(d("99"), 3)], &[]).is_err());
+    // Repeating a stale snapshot must never restore old liquidity.
+    for seq in [19, 20] {
+        assert!(depth.snapshot(seq, &[(d("99"), 3)], &[]).is_err());
+        assert!(depth.sequence().is_none());
+        assert!(depth.levels(Side::Buy).next().is_none());
+        assert!(depth.signals(1).is_err());
+    }
+    depth.snapshot(21, &[(d("101"), 2)], &[]).unwrap();
+
+    // Neither a late delta nor a snapshot preceding a known gap can heal it.
+    assert!(depth.update(24, Side::Buy, d("105"), 8).is_err());
+    assert!(depth.update(22, Side::Buy, d("102"), 4).is_err());
+    assert!(depth.snapshot(23, &[(d("103"), 1)], &[]).is_err());
+    assert!(depth.signals(1).is_err());
+    depth.snapshot(24, &[(d("105"), 8)], &[]).unwrap();
+    depth.update(25, Side::Buy, d("105"), 7).unwrap();
+    assert_eq!(depth.signals(1).unwrap().best_bid, Some((d("105"), 7)));
+
+    depth.snapshot(u64::MAX, &[(d("110"), 1)], &[]).unwrap();
+    assert!(depth.update(0, Side::Buy, d("110"), 2).is_err());
+    assert!(depth.snapshot(1, &[(d("90"), 1)], &[]).is_err());
+    depth.invalidate();
+    depth.snapshot(1, &[(d("90"), 1)], &[]).unwrap();
+    assert_eq!(depth.sequence(), Some(1));
+    assert_eq!(depth.signals(1).unwrap().best_bid, Some((d("90"), 1)));
 }
 
 #[test]
