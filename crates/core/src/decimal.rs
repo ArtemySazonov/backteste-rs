@@ -1,5 +1,8 @@
 //! Canonical base-ten values. Native checked arithmetic handles ordinary prices.
 //! Wider intermediates are used only when an exact result might otherwise be lost.
+mod sum;
+pub(crate) use sum::DecimalSum;
+
 use num_bigint::BigInt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cmp::Ordering;
@@ -105,30 +108,15 @@ impl Decimal {
     /// Apply (incoming, outgoing) amounts without forcing any intermediate
     /// balance or the net of an individual pair to fit in a Decimal.
     pub(crate) fn checked_net(
-        mut self,
-        mut flows: impl Iterator<Item = (Self, Self)>,
+        self,
+        flows: impl Iterator<Item = (Self, Self)>,
     ) -> Result<Self, DecimalError> {
-        while let Some((incoming, outgoing)) = flows.next() {
-            let next = if incoming.coefficient == 0 {
-                self.checked_sub(outgoing)
-            } else {
-                self.checked_add(incoming)
-                    .and_then(|v| v.checked_sub(outgoing))
-            };
-            if let Ok(value) = next {
-                self = value;
-            } else {
-                let scaled = |v: Self| {
-                    BigInt::from(v.coefficient) * BigInt::from(10).pow(MAX_DECIMAL_SCALE - v.scale)
-                };
-                let initial = scaled(self) + scaled(incoming) - scaled(outgoing);
-                let total = flows.fold(initial, |value, (plus, minus)| {
-                    value + scaled(plus) - scaled(minus)
-                });
-                return Self::from_wide(total, MAX_DECIMAL_SCALE);
-            }
+        let mut total = DecimalSum::new(self);
+        for (incoming, outgoing) in flows {
+            total.add(incoming);
+            total.subtract(outgoing);
         }
-        Ok(self)
+        total.finish()
     }
 
     pub fn checked_mul(self, other: Self) -> Result<Self, DecimalError> {

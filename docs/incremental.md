@@ -61,6 +61,6 @@ Each `Ledger` represents one independently settled account. Record broker events
 
 Premium options exchange premium on settlement. Margined options exchange variation. Supply authoritative exercise, margin, assignment, collateral and corporate-action inputs. This ledger never authorizes orders. Check limits, short availability, outstanding reservations, stale marks and account reconciliation in the caller.
 
-Use `valuation` for native-currency cash and P&L. `equity` requires open-position marks and direct positive RUB conversion rates. It includes pending cash and only unrealized variation on margined contracts. `fx_translation` isolates the currency effect on today's balances by repricing them at reference rates. It does not reconstruct historical conversion rates for prior cash flows.
+Use `valuation` for native-currency cash and P&L. `equity` requires open-position marks and direct positive RUB conversion rates. An explicit RUB rate must equal one. Position totals and converted balances retain exact intermediate offsets, so their order cannot turn a representable sum into an overflow. A final total outside the decimal range or precision still fails. It includes pending cash and only unrealized variation on margined contracts. `fx_translation` isolates the currency effect on today's balances by repricing them at reference rates. It does not reconstruct historical conversion rates for prior cash flows.
 
 See [market state tests](../crates/core/tests/incremental.rs) and [accounting tests](../crates/core/tests/accounting.rs) for runnable examples.

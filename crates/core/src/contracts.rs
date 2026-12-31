@@ -85,7 +85,8 @@ impl InstrumentTerms {
                 ..
             } => {
                 strike.coefficient() > 0
-                    && !underlying.trim().is_empty()
+                    && !underlying.is_empty()
+                    && underlying.trim() == underlying
                     && underlying != &self.id
                     && *multiplier > 0
             }
@@ -170,6 +171,7 @@ impl InstrumentTerms {
     }
 
     pub fn intrinsic(&self, underlying_price: Decimal) -> Result<Decimal, String> {
+        self.validate()?;
         let Product::Option { kind, strike, .. } = self.product else {
             return Err("expected option".into());
         };

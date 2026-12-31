@@ -105,7 +105,11 @@ Read a dataset with `pyarrow.parquet.read_table("results/run-001/orders")`. Use 
 
 ## Validation and limits
 
-The archive workflow stops on inconsistent selected orders, incomplete trades, resource limits or output errors. It discards staged results. Use a fresh engine after failure. The original 2020 sample and exchange PDFs are absent from Git. A recorded NVTK overfill is reproduced in a synthetic regression. Full historical replay and production-scale performance need verification with representative archives.
+The archive workflow stops on inconsistent selected orders, incomplete trades, resource limits or output errors. Use a fresh engine after failure. Keep the sources immutable throughout a run. ZIP members stream directly from their archives. Metadata checks detect ordinary input changes and replacements. Use independent content hashes for archival verification.
+
+Use a new name for each output. A run publishes one completed directory. Alternative history publishes one completed Parquet file. The writer syncs the files before promoting them without replacing a competing destination. Unix builds also sync directories. If a final directory sync fails, the error says `already published`. Inspect the visible result before retrying. Earlier failures discard the stage on normal unwinding. A forced exit can leave a hidden draft. Filesystems without exclusive directory rename cannot publish archive runs.
+
+The original 2020 sample and exchange PDFs are absent from Git. A recorded NVTK overfill is reproduced in a synthetic regression. Full historical replay and production-scale performance need verification with representative archives.
 
 - [Engine behavior and extension points](docs/core.md)
 - [Feed contract](docs/moex-format.md) and [input limits](docs/moex-parser.md)

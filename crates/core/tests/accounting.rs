@@ -692,3 +692,6 @@ fn invalid_final_futures_mark_cannot_terminate_a_flat_instrument() {
     assert!(l.record("expiry", expire("1")).unwrap());
     assert!(l.holdings()["F"].terminated);
 }
+
+#[path = "accounting/validation.rs"]
+mod validation;
