@@ -13,7 +13,9 @@ The core exports the types below from `backteste_rs_core`. Existing Python calls
 
 ## Contracts and accounting
 
-`InstrumentTerms` accepts positive tick and lot grids, version numbers starting at one and three-letter uppercase currency codes. `ContractSchedule` selects the latest effective terms through the session date. The adapter supplies the venue calendar, cutoff, currency holidays, settlement date and expiry events. Use distinct instrument IDs for boards and contract expiries. Map TOD and TOM to their actual value dates. Dates use YYYYMMDD.
+`InstrumentTerms` accepts positive tick and lot grids, version numbers starting at one and three-letter uppercase currency codes. `ContractSchedule` selects the latest effective terms through the session date. Restoring a schedule rechecks dates, identities and increasing version numbers. Duplicate symbols and duplicate effective dates fail the load. Validate instrument terms once before using `validate_price` on public quotes or prints, including odd lots. Use `validate_order` for trading instructions. Analytical midpoints can be off the exchange grid.
+
+The adapter supplies the venue calendar, cutoff, currency holidays, settlement date and expiry events. Use distinct instrument IDs for boards and contract expiries. Map TOD and TOM to their actual value dates. Dates use YYYYMMDD.
 
 ```rust
 use backteste_rs_core::{Booking, Decimal, InstrumentTerms, Ledger, Product, Side};

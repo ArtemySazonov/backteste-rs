@@ -1,6 +1,9 @@
 //! Exact quote conventions and immutable, versioned instrument definitions.
 //! Actual exchange and settlement calendars belong to the venue adapter.
-use crate::{date_from_ymd, Decimal};
+mod restore;
+
+use crate::{date_from_ymd, Decimal, DecimalError};
+use num_bigint::BigInt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -109,18 +112,43 @@ impl InstrumentTerms {
         Ok(())
     }
 
-    fn ticks(&self, price: Decimal) -> Result<Decimal, String> {
-        let ticks = price
-            .checked_div(self.tick_size, 0)
-            .map_err(|e| e.to_string())?;
-        if ticks
-            .checked_mul(self.tick_size)
-            .map_err(|e| e.to_string())?
-            != price
-        {
-            return Err(format!("{price} is off the {} tick grid", self.tick_size));
+    /// Check a displayed price or public print on an already validated
+    /// instrument. Displayed remainders can be smaller than a trading lot.
+    /// Use `validate_order` for orders and never apply this to midpoints.
+    #[inline]
+    pub fn validate_price(&self, price: Decimal) -> Result<(), String> {
+        if price.coefficient() <= 0 || self.tick_size.coefficient() <= 0 {
+            return Err("nonpositive price or tick size".into());
         }
-        Ok(ticks)
+        self.ticks(price).map(drop)
+    }
+
+    fn ticks(&self, price: Decimal) -> Result<Decimal, String> {
+        let off_grid = || format!("{price} is off the {} tick grid", self.tick_size);
+        // Canonical decimals have no trailing zeroes. A whole number of
+        // ticks cannot have a finer scale than the tick itself.
+        let extra = self
+            .tick_size
+            .scale()
+            .checked_sub(price.scale())
+            .ok_or_else(off_grid)?;
+        let factor = 10i128.pow(extra);
+        let step = self.tick_size.coefficient();
+        if let Some(units) = price.coefficient().checked_mul(factor) {
+            if step == 1 {
+                return Ok(Decimal::new(units, 0)?);
+            }
+            if units % step != 0 {
+                return Err(off_grid());
+            }
+            return Ok(Decimal::new(units / step, 0)?);
+        }
+        // The aligned price can overflow while the quotient still fits.
+        let units = BigInt::from(price.coefficient()) * factor;
+        if &units % step != BigInt::ZERO {
+            return Err(off_grid());
+        }
+        Ok(Decimal::from_wide(units / step, 0)?)
     }
 
     /// Economic value including accrued coupon and derivative multipliers.
@@ -132,10 +160,9 @@ impl InstrumentTerms {
             return Err("negative quote".into());
         }
         let unit = match self.product {
-            Product::Bond { nominal, accrued } => price
-                .checked_mul(nominal)
-                .and_then(|v| v.checked_mul(Decimal::new(1, 2)?))
-                .and_then(|v| v.checked_add(accrued)),
+            Product::Bond { nominal, accrued } => {
+                return Ok(bond_value(price, nominal, accrued, quantity)?)
+            }
             Product::Future { tick_value } => self.ticks(price)?.checked_mul(tick_value),
             Product::Option { multiplier, .. } => price.checked_mul_u64(multiplier),
             Product::Fx { .. } | Product::Equity => Ok(price),
@@ -174,9 +201,36 @@ impl InstrumentTerms {
     }
 }
 
+/// The clean quote is a percentage of face. Divide by 100 exactly and
+/// add accrued interest per bond before applying the position quantity.
+fn bond_value(
+    price: Decimal,
+    nominal: Decimal,
+    accrued: Decimal,
+    quantity: u64,
+) -> Result<Decimal, DecimalError> {
+    let ordinary = price
+        .checked_mul(nominal)
+        .and_then(|v| v.checked_mul(Decimal::new(1, 2)?))
+        .and_then(|v| v.checked_add(accrued))
+        .and_then(|v| v.checked_mul_u64(quantity));
+    if ordinary.is_ok() {
+        return ordinary;
+    }
+
+    // Only the final amount must fit. Neither the unscaled percentage
+    // product nor a fractional per-bond value needs its own Decimal.
+    let clean_scale = price.scale() + nominal.scale() + 2;
+    let scale = clean_scale.max(accrued.scale());
+    let factor = |from| BigInt::from(10).pow(scale - from);
+    let clean = BigInt::from(price.coefficient()) * nominal.coefficient() * factor(clean_scale);
+    let interest = BigInt::from(accrued.coefficient()) * factor(accrued.scale());
+    Decimal::from_wide((clean + interest) * quantity, scale)
+}
+
 /// Append-only effective dates. A missing historical version never falls back
 /// to the newest version. Dates must come from the exchange session calendar.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct ContractSchedule {
     versions: BTreeMap<String, BTreeMap<u32, InstrumentTerms>>,
 }
