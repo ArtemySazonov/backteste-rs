@@ -24,6 +24,7 @@ pub mod features;
 pub mod orderbook;
 mod portfolio;
 mod replay;
+pub mod straml;
 pub mod strategies;
 
 pub use backtest::*;

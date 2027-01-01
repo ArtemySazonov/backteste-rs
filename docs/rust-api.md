@@ -8,6 +8,7 @@ Generate the signatures for your checkout with `cargo doc --workspace --locked -
 | [Book](../crates/core/src/orderbook.rs) | Track individual orders and aggregated depth on the selected backend |
 | [BacktestEngine](../crates/core/src/backtest.rs) | Coordinate validation, strategy observations, executions and sessions |
 | [NativeStrategy](../crates/core/src/strategies.rs) | Decide from a borrowed view and receive the result of the strategy's own request |
+| [straml::Strategy](straml.md) | Compile a strategy with named arguments for replay or direct quote evaluation |
 | [ResultSink](../crates/core/src/backtest.rs) | Stream execution, position, feature and equity rows |
 | [ArchiveJob](../crates/storage/src/pipeline.rs) | Configure dated inputs and an output directory |
 | [HistoryBranch](../crates/core/src/branch.rs) | Maintain source and rematched scenario states |
