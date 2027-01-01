@@ -1,4 +1,40 @@
-# Release validation
+# Install a versioned release
+
+GitHub Packages carries one portable OCI artifact at `ghcr.io/artemysazonov/backteste-rs`. It contains the same source distribution that produced the tested Python wheel. Its Rust crates use exact local dependencies. Keep the Cargo workspace, license and notices together. ORAS downloads the artifact without starting a container.
+
+Use ORAS 1.5, stable Rust, Python and an empty destination directory. Find the immutable package digest and archive SHA-256 in `package.txt` on the [corresponding release](https://github.com/ArtemySazonov/backteste-rs/releases). Set `DIGEST` and `ARCHIVE_SHA256` to those 64 hexadecimal characters, excluding the `sha256:` prefixes. For a restricted package, first sign in with `oras login ghcr.io` using read-only package access.
+
+```sh
+set -eu
+version=0.4.0
+oras pull "ghcr.io/artemysazonov/backteste-rs@sha256:${DIGEST:?}" -o engine
+archive="engine/backteste_rs-$version.tar.gz"
+echo "${ARCHIVE_SHA256:?}  $archive" | sha256sum --check
+tar -xzf "$archive" -C engine
+cargo check --locked --manifest-path "engine/backteste_rs-$version/Cargo.toml" -p backteste-rs-core
+python -m pip install "$archive"
+python -I -c 'import backteste_rs as bt; print(bt.__version__)'
+```
+
+For Rust, keep the extracted workspace outside your own workspace members. Pin each native library you use. A client with the `engine` directory next to its manifest can declare the dependency as follows.
+
+```toml
+[dependencies]
+backteste-rs-core = { version = "=0.4.0", path = "engine/backteste_rs-0.4.0/crates/core" }
+```
+
+## Publish with Semantic Versioning
+
+Before 1.0, bump the minor for new interfaces and breaking changes. Reserve patches for compatible fixes. From 1.0, bump the major for incompatible changes, minor for compatible additions and patch for fixes. Release only stable `vMAJOR.MINOR.PATCH` tags. Bump all crate versions, exact internal requirements, the lockfile and `pyproject.toml` together. Document any migration.
+
+1. Push the reviewed commit to `dev/backteste-rs` and check CI. Check the source and artifact names for private material.
+2. On that exact commit, create an annotated tag, for example `git tag -a v0.4.0 -m "backteste-rs 0.4.0"`. Push just that tag with `git push origin refs/tags/v0.4.0`.
+3. CI checks the version, tag, branch lineage, tests, audit and verified wheel. It publishes the tested source package, reads it back through its version tag and compares the bytes. A different manifest under the same tag stops the job. Inspect the package digest and downloaded release assets before updating a client.
+4. A newly created GitHub package can be private even for a public repository. Grant consuming repositories **Read** in **Manage Actions access**, or explicitly select public package visibility if appropriate. Both operations are independent of Git visibility.
+
+Keep prior tags and digests for rollback. Never repoint a released version. A failed transfer can be retried on the same tag and artifact. A content change requires a new release.
+
+## Release validation
 
 Use a single version for the four Rust crates, exact internal version constraints and the Python distribution. Commit the workspace lockfile. Rust applications that depend on the crates should pin the release or Git revision and keep their own lockfile.
 

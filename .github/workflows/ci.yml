@@ -53,7 +53,7 @@ jobs:
         with:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-      - run: python -m pip install 'maturin>=1.12,<2' 'pytest>=8,<10' pyarrow numpy
+      - run: python -m pip install 'maturin==1.16.0' 'pytest>=8,<10' pyarrow numpy
       - run: python tools/notices.py --check
       - run: python -m unittest discover -s tools
       - run: python tools/build_distribution.py dist
@@ -63,3 +63,71 @@ jobs:
       - run: python -I examples/two_days.py
       - run: python -I examples/alternative_history.py
       - run: python -I benchmarks/feature_pipeline.py --rows 2049 --batch-size 512
+      - name: Install ORAS 1.5.0 for this job
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            -o oras.tar.gz 'https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz'
+          echo 'a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6  oras.tar.gz' | sha256sum --check
+          mkdir oras-bin
+          tar -xzf oras.tar.gz -C oras-bin oras
+          echo "$RUNNER_TEMP/oras-bin" >> "$GITHUB_PATH"
+      - name: Test installing the exact package through a local OCI layout
+        run: python tools/package.py dist "$RUNNER_TEMP/source"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: verified-distribution
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: [rust, audit, python]
+    if: github.event_name == 'push' && github.repository == 'ArtemySazonov/backteste-rs' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: publish-backteste-rs
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: verified-distribution
+          path: dist
+      - name: Install ORAS 1.5.0 for this job
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            -o oras.tar.gz 'https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz'
+          echo 'a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6  oras.tar.gz' | sha256sum --check
+          mkdir oras-bin
+          tar -xzf oras.tar.gz -C oras-bin oras
+          echo "$RUNNER_TEMP/oras-bin" >> "$GITHUB_PATH"
+      - name: Authenticate to GitHub Packages for this job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/registry"
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish to GHCR and verify the tag and source bytes
+        shell: bash
+        run: |
+          python tools/package.py dist "$RUNNER_TEMP/source" --publish-tag "$GITHUB_REF_NAME" | tee "$RUNNER_TEMP/package.log"
+          tail -3 "$RUNNER_TEMP/package.log" | tee dist/package.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Attach the tested wheel, source and package identity to the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "backteste-rs $GITHUB_REF_NAME" \
+            --notes-file dist/package.txt dist/*

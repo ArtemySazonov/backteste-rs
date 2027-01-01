@@ -1,6 +1,6 @@
 [package]
 name = "backteste-rs-storage"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 authors.workspace = true
 license-file = "../../LICENSE"
@@ -8,8 +8,8 @@ description = "Streaming backtest archives, feature tables and alternative histo
 repository = "https://github.com/ArtemySazonov/backteste-rs"
 
 [dependencies]
-backteste-rs-moex = { version = "=0.3.0", path = "../moex" }
-backteste-rs-core = { version = "=0.3.0", path = "../core" }
+backteste-rs-moex = { version = "=0.4.0", path = "../moex" }
+backteste-rs-core = { version = "=0.4.0", path = "../core" }
 arrow-array = "60.2"
 arrow-schema = "60.2"
 parquet = { version = "60.2", default-features = false, features = ["arrow","zstd"] }

@@ -14,7 +14,11 @@ The [documentation index](docs/README.md) includes the Rust API, Python and MOEX
 
 Keep the license and original credit with source and binary distributions. Mark your changes. See [third-party notices](THIRD_PARTY_NOTICES) for dependency terms. Supply your own authorized market data.
 
-## Get started
+## Install a release
+
+Download the [GitHub Packages source artifact](https://github.com/ArtemySazonov/backteste-rs/pkgs/container/backteste-rs). Follow the [digest-pinned Rust and Python installation](docs/release.md). Each stable tag `vMAJOR.MINOR.PATCH` identifies one source archive, all four crates and the Python distribution. The matching [release](https://github.com/ArtemySazonov/backteste-rs/releases) records the manifest digest and a tested Linux wheel.
+
+## Get started from a checkout
 
 Use stable Rust and a Python virtual environment. The extension has no required Python runtime dependencies. Install PyArrow for Python feature callbacks and to read the examples' output.
 

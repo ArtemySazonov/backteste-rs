@@ -41,6 +41,12 @@ def check_source(archive):
 
     check_files(read("PKG-INFO"), read)
     patterns = (
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+        "README.md",
+        "CONTRIBUTING.md",
+        "docs/*.md",
+        "benchmarks/*.md",
         "Cargo.lock",
         "Cargo.toml",
         "pyproject.toml",
@@ -53,13 +59,15 @@ def check_source(archive):
         "tools/notices.py",
     )
     inputs = {path.relative_to(ROOT).as_posix() for pat in patterns for path in ROOT.glob(pat)}
-    packed = {
-        name[len(prefix) + 1 :]
-        for name in names
-        if name.endswith((".rs", ".toml", ".lock", ".py", ".pyi"))
+    packed = {name[len(prefix) + 1 :] for name in names}
+    relocated = {
+        path.removesuffix("Cargo.toml") + "LICENSE"
+        for path in inputs
+        if path.startswith("crates/") and path.endswith("/Cargo.toml")
     }
-    if packed != inputs:
-        raise ValueError(f"Different source file list: {sorted(packed ^ inputs)}")
+    expected_paths = inputs | relocated | {"PKG-INFO"}
+    if packed != expected_paths:
+        raise ValueError(f"Different source file list: {sorted(packed ^ expected_paths)}")
     for name in sorted(inputs):
         expected = (ROOT / name).read_bytes()
         if name.startswith("crates/") and name.endswith("/Cargo.toml"):

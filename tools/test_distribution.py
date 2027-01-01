@@ -43,6 +43,15 @@ class DistributionTests(unittest.TestCase):
         with tarfile.open(self.source) as archive, self.assertRaisesRegex(ValueError, "lib.rs"):
             verify_distribution.check_source(archive)
 
+    def test_extra_non_source_files_cannot_enter_the_distribution(self):
+        with tarfile.open(self.source, "w:gz") as archive:
+            for path in verify_distribution.ROOT.rglob("*"):
+                if path.is_file():
+                    archive.add(path, "backteste_rs-fixture/" + str(path.relative_to(verify_distribution.ROOT)))
+            archive.add(self.src, "backteste_rs-fixture/orders.csv")
+        with tarfile.open(self.source) as archive, self.assertRaisesRegex(ValueError, "orders.csv"):
+            verify_distribution.check_source(archive)
+
     def test_dirty_checkout_cannot_supply_release_inputs(self):
         with (
             patch("subprocess.check_output", return_value=b" M Cargo.lock"),
