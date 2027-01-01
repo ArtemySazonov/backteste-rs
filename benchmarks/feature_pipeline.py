@@ -1,14 +1,18 @@
-"""Compare native and batched Python feature exports in fresh POSIX processes."""
+"""Compare native and batched Python feature exports in fresh processes."""
 
 import argparse
 import json
 from pathlib import Path
-import resource
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
+
+try:
+    import resource
+except ModuleNotFoundError:  # Windows
+    resource = None
 
 
 def generate(path, rows):
@@ -50,7 +54,10 @@ def measure(mode, path, rows, batch_size):
         python_features=custom if mode == "custom" else None,
     )
     elapsed = time.perf_counter() - start
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak_mib = None
+    if resource is not None:
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        peak_mib = round(peak / (2**20 if sys.platform == "darwin" else 1024), 2)
     # Validate outside the measured interval, without decoding whole tables.
     import pyarrow.parquet as pq
 
@@ -67,7 +74,7 @@ def measure(mode, path, rows, batch_size):
         "callback_count": calls,
         "seconds": elapsed,
         "rows_per_second": round(rows / elapsed),
-        "peak_rss_mib": round(peak / (2**20 if sys.platform == "darwin" else 1024), 2),
+        "peak_rss_mib": peak_mib,
         "parquet_bytes": sum(p.stat().st_size for p in files),
     }
 

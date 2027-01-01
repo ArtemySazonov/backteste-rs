@@ -25,15 +25,12 @@ impl Transaction {
                 let cash = self.cash(currency, *amount, None)?;
                 self.post(currency, *amount, cash, Account::Capital)
             }
-            Restrict { currency, amount } => {
-                if *amount < ZERO {
-                    return Err("negative restriction".into());
-                }
-                let b = self.wallet(currency)?;
-                let delta = amount.checked_sub(b.restricted)?;
-                b.restricted = *amount;
-                self.post(currency, delta, Account::Restricted, Account::Cash)
-            }
+            Restrict { currency, amount } => self.restrict(currency, *amount, ZERO),
+            Collateral {
+                currency,
+                restricted,
+                initial_margin,
+            } => self.restrict(currency, *restricted, *initial_margin),
             Settle { through } => self.settle(*through),
             Terms(terms) => self.register(terms),
             Distribution {
@@ -107,7 +104,14 @@ impl Transaction {
             } => {
                 let p = self.active(instrument)?;
                 let price = match p.terms.product {
-                    Product::Future { .. } => *underlying_price,
+                    Product::Future { .. } => {
+                        // A flat account still records a final clearing mark.
+                        // There is no closing trade to validate it in that case.
+                        if p.quantity == 0 {
+                            p.terms.notional(*underlying_price, 1)?;
+                        }
+                        *underlying_price
+                    }
                     Product::Option { .. } => p.terms.intrinsic(*underlying_price)?,
                     _ => return Err("expected derivative".into()),
                 };
@@ -139,16 +143,20 @@ impl Transaction {
         }
         let mut settled = Vec::new();
         for (code, b) in &mut self.state.balances {
+            let first = settled.len();
             while b
                 .pending
                 .first_key_value()
                 .is_some_and(|(&day, _)| day <= through)
             {
                 let (day, due) = b.pending.pop_first().ok_or("missing settlement")?;
-                let net = due.receivable.checked_sub(due.payable)?;
-                b.settled = b.settled.checked_add(net)?;
                 settled.push((code.clone(), day, due));
             }
+            b.settled = b.settled.checked_net(
+                settled[first..]
+                    .iter()
+                    .map(|(_, _, due)| (due.receivable, due.payable)),
+            )?;
         }
         for (code, day, due) in settled {
             self.post(
@@ -169,6 +177,20 @@ impl Transaction {
             .get_mut(id)
             .filter(|p| !p.terminated)
             .ok_or_else(|| format!("unknown or terminated instrument {id}"))
+    }
+
+    fn restrict(&mut self, currency: &str, total: Decimal, margin: Decimal) -> Result<(), String> {
+        if total < ZERO {
+            return Err("negative restriction".into());
+        }
+        if margin < ZERO || margin > total {
+            return Err("invalid initial margin attribution".into());
+        }
+        let b = self.wallet(currency)?;
+        let delta = total.checked_sub(b.restricted)?;
+        b.restricted = total;
+        b.initial_margin = margin;
+        self.post(currency, delta, Account::Restricted, Account::Cash)
     }
 
     fn split(&mut self, id: &str, numerator: u64, denominator: u64) -> Result<(), String> {
@@ -212,7 +234,7 @@ impl Transaction {
         }
         let principal = old.checked_sub(*next)?;
         let amount = principal.checked_mul(Decimal::new(p.quantity.into(), 0)?)?;
-        let released = p.basis.checked_mul(principal)?.checked_div(*old, 18)?;
+        let released = p.basis.checked_mul_div(principal, *old, 18)?;
         let realized = amount.checked_sub(released)?;
         p.basis = p.basis.checked_sub(released)?;
         p.terms = terms.clone();

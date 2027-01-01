@@ -39,30 +39,167 @@ jobs:
       - run: cargo install cargo-audit --locked --version 0.23.0
       - run: cargo audit --deny yanked --deny unsound
 
-  python:
+  source:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python -m pip install 'maturin==1.16.0'
+      - run: python tools/notices.py --check
+      - run: maturin sdist --out dist
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: python-dist-source
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  python:
+    needs: source
+    name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python-version }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/cache@v4
         with:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-      - run: python -m pip install 'maturin>=1.9.4,<2' 'pytest>=8,<10'
-      - run: maturin sdist --out dist
-      - name: Build from the source distribution
-        run: |
-          tar -xzf dist/backteste_rs-*.tar.gz -C "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP"/backteste_rs-*/
-          maturin build --release --locked --out "$GITHUB_WORKSPACE/dist"
-          python -m zipfile -l "$GITHUB_WORKSPACE"/dist/*.whl | grep -F 'backteste_rs/__init__.pyi'
-      - run: python -m pip install dist/*.whl pyarrow numpy
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: python-dist-source
+          path: target/source
+      - run: python -m pip install 'maturin==1.16.0' 'pytest>=8,<10' pyarrow numpy
+      - run: python -m unittest discover -s tools
+      - run: python tools/build_distribution.py dist --source-dir target/source
+      - run: python tools/verify_distribution.py dist
+      - name: Install the wheel built for this interpreter
+        shell: bash
+        run: python -m pip install --no-index --no-cache-dir --no-deps --force-reinstall dist/*.whl
       - run: python -I -m pytest -v tests
-      - run: python examples/two_days.py
-      - run: python examples/alternative_history.py
-      - run: python benchmarks/feature_pipeline.py --rows 2049 --batch-size 512
+      - run: python -I examples/two_days.py
+      - run: python -I examples/alternative_history.py
+      - run: python -I benchmarks/feature_pipeline.py --rows 2049 --batch-size 512
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: python-dist-${{ runner.os }}-${{ matrix.python-version }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  distribution:
+    needs: python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: python-dist-*
+          merge-multiple: true
+          path: dist
+      - run: python tools/verify_distribution.py dist --matrix
+      - name: Install ORAS 1.5.0 for this job
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            -o oras.tar.gz 'https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz'
+          echo 'a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6  oras.tar.gz' | sha256sum --check
+          mkdir oras-bin
+          tar -xzf oras.tar.gz -C oras-bin oras
+          echo "$RUNNER_TEMP/oras-bin" >> "$GITHUB_PATH"
+      - name: Test installing the exact package through a local OCI layout
+        run: python tools/package.py dist "$RUNNER_TEMP/source"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: verified-distribution
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: [rust, audit, distribution]
+    if: github.event_name == 'push' && github.repository == 'ArtemySazonov/backteste-rs' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: publish-backteste-rs
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # A checkout by tag can replace an annotated ref with its peeled commit.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: verified-distribution
+          path: dist
+      - name: Install ORAS 1.5.0 for this job
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            -o oras.tar.gz 'https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz'
+          echo 'a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6  oras.tar.gz' | sha256sum --check
+          mkdir oras-bin
+          tar -xzf oras.tar.gz -C oras-bin oras
+          echo "$RUNNER_TEMP/oras-bin" >> "$GITHUB_PATH"
+      - name: Authenticate to GitHub Packages for this job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/registry"
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish to GHCR and verify the tag and source bytes
+        shell: bash
+        run: |
+          python tools/package.py dist "$RUNNER_TEMP/source" --publish-tag "$GITHUB_REF_NAME" | tee "$RUNNER_TEMP/package.log"
+          tail -3 "$RUNNER_TEMP/package.log" | tee dist/package.txt >> "$GITHUB_STEP_SUMMARY"
+          # The offline copy must come from the registry, after publication.
+          version="${GITHUB_REF_NAME#v}"
+          package=$(awk '$1 == "Package" { print $2 }' dist/package.txt)
+          oras cp --to-oci-layout "$package" "$RUNNER_TEMP/verified:$version"
+          tar -cf dist/backteste-rs.oci.tar -C "$RUNNER_TEMP/verified" index.json oci-layout blobs
+          oras pull --oci-layout "dist/backteste-rs.oci.tar:$version" -o "$RUNNER_TEMP/installed"
+          archive="backteste_rs-$version.tar.gz"
+          cmp "$RUNNER_TEMP/installed/$archive" "dist/$archive"
+      - name: Attach the tested wheels, source and package identity to the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" =~ rc[0-9]+$ ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "backteste-rs ${GITHUB_REF_NAME#v}" \
+            "${flags[@]}" --notes-file dist/package.txt dist/*

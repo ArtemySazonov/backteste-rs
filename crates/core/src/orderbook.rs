@@ -119,6 +119,17 @@ impl Book {
         })
     }
 
+    /// Replay knows the symbol even before the first event of a session.
+    pub(crate) fn for_instrument(
+        instrument: InstrumentId,
+        backend: OrderBookBackend,
+    ) -> Result<Self, ConfigError> {
+        Ok(Self {
+            instrument: Some(instrument),
+            ..Self::with_backend(backend)?
+        })
+    }
+
     pub fn backend(&self) -> OrderBookBackend {
         self.bids.backend()
     }
@@ -151,11 +162,10 @@ impl Book {
         }
         if event.volume == 0
             || event.price.coefficient() < 0
-            || event.instrument.0.is_empty()
-            || self
-                .instrument
-                .as_ref()
-                .is_some_and(|id| id != &event.instrument)
+            || match &self.instrument {
+                Some(id) => id != &event.instrument,
+                None => event.instrument.0.trim().is_empty(),
+            }
         {
             return Err(BookError::InvalidEvent);
         }
@@ -249,6 +259,14 @@ impl Book {
     pub fn levels(&self, side: Side) -> impl Iterator<Item = Level> + '_ {
         self.quotes(side)
             .map(move |(price, visible)| self.level(side, price, visible))
+    }
+
+    /// Inside price and size without looking up order counts or merging iterators.
+    pub(crate) fn best_quote(&self, side: Side) -> Option<(Decimal, u64)> {
+        match side {
+            Side::Buy => self.bids.best(side),
+            Side::Sell => self.asks.best(side),
+        }
     }
 
     pub fn best_bid(&self) -> Option<Level> {
@@ -361,6 +379,10 @@ mod tests {
         let mut book = OrderBook::new();
         let price = Decimal::new(1, 0).unwrap();
         let add = event(1, Side::Buy, 1, OrderAction::Add, price, 3);
+        let mut blank = add.clone();
+        blank.instrument = InstrumentId(" \t".into());
+        assert_eq!(book.apply(&blank), Err(BookError::InvalidEvent));
+        assert!(book.instrument().is_none());
         book.apply(&add).unwrap();
         assert_eq!(book.apply(&add), Err(BookError::Sequence));
         let mut trade = event(2, Side::Buy, 1, OrderAction::Trade, price, 1);

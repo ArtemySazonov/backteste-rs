@@ -24,6 +24,7 @@ pub mod features;
 pub mod orderbook;
 mod portfolio;
 mod replay;
+pub mod straml;
 pub mod strategies;
 
 pub use backtest::*;
@@ -109,6 +110,10 @@ pub struct ImpactModel {
 pub struct ReplayConfig {
     #[serde(default, skip_serializing_if = "OrderBookBackend::is_tree")]
     pub book_backend: OrderBookBackend,
+    /// Count out-of-bound trade pairs by default. A verified feed whose
+    /// positive order prices are firm limits may opt into strict rejection.
+    #[serde(default)]
+    pub reject_trade_price_anomalies: bool,
     pub pending_trade_pair_limit: usize,
     pub completed_trade_pair_limit: usize,
     pub max_execution_reports: usize,
@@ -121,6 +126,7 @@ impl Default for ReplayConfig {
     fn default() -> Self {
         Self {
             book_backend: OrderBookBackend::Tree,
+            reject_trade_price_anomalies: false,
             pending_trade_pair_limit: 100_000,
             completed_trade_pair_limit: 1_000_000,
             max_execution_reports: DEFAULT_MAX_EXECUTION_REPORTS,
@@ -174,6 +180,7 @@ pub struct RunReport {
     pub executions: Vec<ExecutionReport>,
     pub final_cash_rub: Decimal,
     pub event_count: u64,
+    pub trade_price_anomalies: u64,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExecutionError {
@@ -198,6 +205,7 @@ pub enum RunError {
     Execution(ExecutionError),
     UnmatchedTrade(usize),
     InvalidTrade,
+    TradePriceOutsideLimit,
     Timestamp,
     SeenTradeLimit,
     Poisoned,

@@ -87,6 +87,8 @@ pub struct RunReportPy {
     #[pyo3(get)]
     skipped_count: u64,
     #[pyo3(get)]
+    trade_price_anomalies: u64,
+    #[pyo3(get)]
     feature_count: u64,
     #[pyo3(get)]
     execution_count: u64,
@@ -123,6 +125,7 @@ impl From<Summary> for RunReportPy {
             rejections: vec![],
             event_count: stats.event_count,
             skipped_count: stats.skipped,
+            trade_price_anomalies: stats.trade_price_anomalies,
             feature_count: stats.features,
             execution_count: stats.executed,
             rejection_count: stats.rejected,

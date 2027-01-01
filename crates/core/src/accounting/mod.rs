@@ -40,10 +40,18 @@ pub enum LedgerEvent {
         currency: String,
         amount: Decimal,
     },
-    /// Absolute restricted amount including initial margin and blocked collateral.
+    /// Total blocked cash. Without a verified breakdown no part is
+    /// assumed to back the current initial margin requirement.
     Restrict {
         currency: String,
         amount: Decimal,
+    },
+    /// Absolute restriction and the amount already posted as initial
+    /// margin within it. A later `Restrict` clears this attribution.
+    Collateral {
+        currency: String,
+        restricted: Decimal,
+        initial_margin: Decimal,
     },
     Settle {
         through: u32,
@@ -150,6 +158,8 @@ impl Obligations {
 pub struct Balance {
     pub settled: Decimal,
     pub restricted: Decimal,
+    /// Included in `restricted`, never an additional cash balance.
+    pub initial_margin: Decimal,
     pub pending: BTreeMap<u32, Obligations>,
     pub realized_pnl: Decimal,
     available: Decimal,
@@ -157,20 +167,17 @@ pub struct Balance {
 
 impl Balance {
     pub fn total_cash(&self) -> Result<Decimal, String> {
-        let mut total = self.settled;
-        for due in self.pending.values() {
-            total = total
-                .checked_add(due.receivable)?
-                .checked_sub(due.payable)?;
-        }
-        Ok(total)
+        Ok(self.settled.checked_net(
+            self.pending
+                .values()
+                .map(|due| (due.receivable, due.payable)),
+        )?)
     }
 
     fn refresh(&mut self) -> Result<(), String> {
-        self.available = self.settled.checked_sub(self.restricted)?;
-        for due in self.pending.values() {
-            self.available = self.available.checked_sub(due.payable)?;
-        }
+        let blocked = std::iter::once((ZERO, self.restricted))
+            .chain(self.pending.values().map(|due| (ZERO, due.payable)));
+        self.available = self.settled.checked_net(blocked)?;
         Ok(())
     }
 }
@@ -282,8 +289,14 @@ impl Ledger {
         if amount <= ZERO {
             return Err("deposit must be positive".into());
         }
+        // External events can use any ID, including the next funding ID.
+        // Each convenience deposit is new money, never a redelivery.
+        let id = (self.journal.len()..=usize::MAX)
+            .map(|index| format!("funding:{index}"))
+            .find(|candidate| !self.seen.contains_key(candidate))
+            .ok_or("funding ID overflow")?;
         self.record(
-            &format!("funding:{}", self.journal.len()),
+            &id,
             LedgerEvent::Transfer {
                 currency: currency.into(),
                 amount,
@@ -484,8 +497,7 @@ impl Transaction {
         } else {
             // Keep the allocation residue in the remaining basis until close.
             p.basis
-                .checked_mul_u64(close)?
-                .checked_div(Decimal::new(held.unsigned_abs().into(), 0)?, 18)?
+                .checked_mul_div_u64(close, held.unsigned_abs(), 18)?
         };
         let open = signed(
             terms.notional(price, units.unsigned_abs() - close)?,

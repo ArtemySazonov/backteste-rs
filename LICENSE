@@ -1,0 +1,70 @@
+backteste-rs Anti-Claude License, version 1.0
+SPDX-License-Identifier: LicenseRef-Backteste-rs-Anti-Claude-1.0
+
+Copyright (c) 2026 Artemy Sazonov
+Original project: https://github.com/ArtemySazonov/backteste-rs
+
+1. Grant
+
+Subject to all of the conditions below, each copyright holder grants you
+a non-exclusive, worldwide, royalty-free license to use, study, copy,
+modify, combine, compile, distribute and sell the covered work, including
+modified versions, in source or binary form. Commercial use is permitted.
+The covered work consists of the original project code, documentation,
+examples, tests and other material distributed under this license. These
+conditions follow that material in all copies and derivative works.
+
+2. Authorship and distribution
+
+Preserve the copyright, authorship and license notices and provide this
+license in full with all copies or substantial portions of the covered
+work. When distributing binaries, include them in the accompanying
+documentation or in an accessible legal notices file. Give visible credit
+to "backteste-rs by Artemy Sazonov" and include the original project URL
+in the distributed project's README, documentation or credits. Identify
+modified versions as modified and credit their changes separately. Do
+not misrepresent the original author, claim the original work as your own
+or imply endorsement. Do not grant recipients permission to disregard
+any condition of this license.
+
+3. Restricted use of Anthropic products
+
+You may not use, direct, authorize or facilitate the use of an Anthropic
+product to interact with this repository, its forks or mirrors, or with
+the covered work, in whole or in part. This includes reading, fetching,
+searching, indexing, uploading, prompting with, analyzing, reviewing,
+generating, editing, testing, building, running, maintaining or contributing
+to the covered work. You may not submit the covered work to such a product
+or use such a product to prepare or submit changes, issues or reviews for
+this project. The restriction applies to automated and human-directed use.
+
+An Anthropic product means any model, service, API, assistant, agent,
+software or tool developed, supplied or operated by Anthropic, PBC or
+its affiliates or successors, including Claude and Claude Code, and any
+renamed, rebranded, transferred or successor version of such a product.
+The restriction applies regardless of branding, access provider or
+deployment method, including third-party integrations, resellers and
+proxies. For a third-party tool with optional Anthropic functionality,
+the restriction applies whenever such functionality participates in or
+receives material from the activity. Unrelated use of Anthropic products
+outside the scope of this section does not disqualify a person from
+using or contributing to the project by other means.
+
+4. Scope and termination
+
+Third-party components remain governed by their own licenses. This
+license grants no rights to third-party market data, trademarks or
+services. Independently written code and ordinary output such as trading
+results are outside its scope to the extent they contain no covered
+material. Rights that applicable law grants independently of this license
+are unaffected. Your rights under this license terminate automatically
+if you violate its conditions. Compliant recipients retain their grants.
+
+5. Disclaimer
+
+THE COVERED WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE, ACCURACY AND NONINFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED
+BY LAW, NO AUTHOR OR COPYRIGHT HOLDER IS LIABLE FOR ANY CLAIM, LOSS,
+TRADING LOSS OR OTHER DAMAGES ARISING FROM OR RELATED TO THE COVERED
+WORK OR ITS USE, WHETHER IN CONTRACT, TORT OR OTHERWISE.

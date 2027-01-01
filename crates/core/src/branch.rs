@@ -1,5 +1,5 @@
 //! An independent timeline, never reachable through the paper execution path.
-use crate::replay::Replay;
+use crate::replay::{Replay, SourcePosition};
 use crate::*;
 use std::collections::HashSet;
 
@@ -94,7 +94,7 @@ impl HistoryBranch {
             matchers.insert(id.clone(), matcher);
         }
         let mut sequence = 0_u64;
-        let mut physical = EventSeq(0);
+        let mut physical = SourcePosition::default();
         while let Some(mut event) = source.next_event().map_err(|e| e.0)? {
             if event.timestamp.micros_since_midnight > cutoff {
                 if continuing {
@@ -105,25 +105,23 @@ impl HistoryBranch {
                 }
                 break;
             }
+            // Validate before filtering and assigning dense output numbers.
+            physical = physical.next(&event).map_err(|err| {
+                format!(
+                    "source sequence {} after {}: {err:?}",
+                    event.sequence.0, physical.sequence.0
+                )
+            })?;
             let Some(matcher) = matchers.get_mut(&event.instrument) else {
                 continue;
             };
-            // Validate physical order before assigning dense output numbers.
-            // A filtered source can start late or have arbitrarily large gaps.
-            if event.sequence <= physical {
-                return Err(format!(
-                    "source sequence {} must increase after {}",
-                    event.sequence.0, physical.0
-                ));
-            }
-            physical = event.sequence;
             event.sequence = EventSeq(sequence.checked_add(1).ok_or("history sequence overflow")?);
             ledger
                 .apply(&event, &config, max_live_orders)
                 .map_err(|err| {
                     format!(
                         "source sequence {}: {}",
-                        physical.0,
+                        physical.sequence.0,
                         ledger.describe_error(&event, err)
                     )
                 })?;
@@ -256,7 +254,11 @@ impl HistoryBranch {
 
     fn rematch(&mut self, event: OrderEvent) -> Result<Option<Command>, String> {
         let original = self.original.as_mut().ok_or("missing original ledger")?;
-        if !original.ledger.books.contains_key(&event.instrument) {
+        if original
+            .ledger
+            .skip_unselected(&event)
+            .map_err(|e| format!("original session: {e}"))?
+        {
             return Ok(None);
         }
         original

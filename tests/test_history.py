@@ -44,6 +44,15 @@ class HistoryTests(unittest.TestCase):
     def branch(self):
         return bt.AlternativeHistory([self.archive], DATE, CUTOFF, INSTRUMENTS, self.path)
 
+    def test_exit_accepts_the_documented_keyword_names(self):
+        failed = self.branch().__enter__()
+        failed.__exit__(exc_type=ValueError, exc_value=ValueError("abort"), traceback=None)
+        self.assertFalse(self.path.exists())
+
+        completed = self.branch().__enter__()
+        completed.__exit__(exc_type=None, exc_value=None, traceback=None)
+        self.assertEqual(pq.read_metadata(self.path).num_rows, 4)
+
     def test_inclusive_load_skips_strategies_and_quotes_do_not_spend_or_consume(self):
         config = bt.BacktestConfig(
             INSTRUMENTS, "1422", fee_rate="0.01", observation="each_record",

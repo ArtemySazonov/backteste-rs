@@ -33,6 +33,7 @@ pub trait ResultSink {
 pub struct RunStats {
     pub event_count: u64,
     pub skipped: u64,
+    pub trade_price_anomalies: u64,
     pub features: u64,
     pub executed: u64,
     pub rejected: u64,
@@ -116,12 +117,9 @@ impl BacktestEngine {
             max_live_orders: 5_000_000,
         };
         for spec in &engine.config.strategies {
-            if spec.kind != "once_after_events"
-                || spec.after_events == 0
-                || spec.quantity == 0
-                || !engine.replay.books.contains_key(&spec.instrument)
-            {
-                return Err(ConfigError("invalid strategy".into()));
+            spec.validate()?;
+            if !engine.replay.books.contains_key(&spec.instrument) {
+                return Err(ConfigError("unconfigured strategy instrument".into()));
             }
             engine.strategies.push(Box::new(AfterEvents {
                 count: spec.after_events,
@@ -174,6 +172,11 @@ impl BacktestEngine {
     }
     pub fn stats(&self) -> RunStats {
         self.stats
+    }
+    /// Whether a workflow requiring a fresh engine may start. Even a replay
+    /// with zero events advances the session used by first-day strategies.
+    pub fn is_fresh(&self) -> bool {
+        !self.poisoned && self.sessions == 0 && self.stats == RunStats::default()
     }
     pub fn rejections(&self) -> &[(u64, MarketOrder, ExecutionError)] {
         &self.rejections
@@ -228,6 +231,9 @@ impl BacktestEngine {
         order: MarketOrder,
         limit: Option<Decimal>,
     ) -> Result<ExecutionReport, ExecutionError> {
+        if self.poisoned {
+            return Err(ExecutionError::Unavailable);
+        }
         let report = self.execute(&order, limit, true)?;
         self.executions.push(report.clone());
         Ok(report)
@@ -238,7 +244,7 @@ impl BacktestEngine {
         limit: Option<Decimal>,
         retain: bool,
     ) -> Result<ExecutionReport, ExecutionError> {
-        if self.poisoned || !self.replay.ready() {
+        if !self.replay.ready() {
             return Err(ExecutionError::Unavailable);
         }
         if retain
@@ -265,6 +271,7 @@ impl BacktestEngine {
     }
 
     fn apply(&mut self, e: &OrderEvent) -> Result<bool, RunError> {
+        let prior = self.replay.trade_price_anomalies;
         let completed = self
             .replay
             .apply(e, &self.config.replay, self.max_live_orders)?;
@@ -273,6 +280,7 @@ impl BacktestEngine {
             .event_count
             .checked_add(1)
             .ok_or(RunError::Book(BookError::Overflow))?;
+        self.stats.trade_price_anomalies += self.replay.trade_price_anomalies - prior;
         if completed && !self.quote_only {
             if let Some(portfolio) = &mut self.portfolio {
                 portfolio
@@ -370,14 +378,18 @@ impl BacktestEngine {
         if self.poisoned {
             return Err(RunError::Poisoned);
         }
-        if self.stats != RunStats::default() {
+        if !self.is_fresh() {
             return Err(RunError::Config(ConfigError(
                 "load_state requires a fresh engine".into(),
             )));
         }
         self.poisoned = true;
         while let Some(event) = source.next_event().map_err(RunError::Feed)? {
-            if !self.replay.books.contains_key(&event.instrument) {
+            if self
+                .replay
+                .skip_unselected(&event)
+                .map_err(RunError::Source)?
+            {
                 self.stats.skipped += 1;
                 continue;
             }
@@ -395,6 +407,7 @@ impl BacktestEngine {
         Ok(RunReport {
             executions: self.executions.clone(),
             final_cash_rub: self.account().map(Portfolio::cash).unwrap_or_default(),
+            trade_price_anomalies: self.stats.trade_price_anomalies,
             event_count: self.stats.event_count,
         })
     }
@@ -440,9 +453,12 @@ impl BacktestEngine {
         if self.poisoned {
             return Err(RunError::Poisoned);
         }
-        let result = self.consume::<F>(source, sink, features, filter);
-        self.poisoned = result.is_err();
-        result
+        // A callback can unwind after a fill and before its report is written.
+        // Keep external orders disabled until the whole run succeeds.
+        self.poisoned = true;
+        self.consume::<F>(source, sink, features, filter)?;
+        self.poisoned = false;
+        Ok(())
     }
 
     fn consume<F: FeatureCalculator>(
@@ -466,7 +482,7 @@ impl BacktestEngine {
         let mut dirty = Vec::new();
         let mut last_equity = None;
         while let Some(e) = source.next_event().map_err(RunError::Feed)? {
-            if filter && !self.replay.books.contains_key(&e.instrument) {
+            if filter && self.replay.skip_unselected(&e).map_err(RunError::Source)? {
                 self.stats.skipped += 1;
                 continue;
             }

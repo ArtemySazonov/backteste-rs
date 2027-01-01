@@ -1,0 +1,12 @@
+strategy twap(target: ticker, position: lots, horizon: timedelta) {
+    frequency = 1s;
+    var slices = ceil(horizon / frequency);
+
+    // Difference of cumulative targets keeps every child in whole lots.
+    var before = floor(position * slot / slices);
+    var after = floor(position * (slot + 1) / slices);
+    var twap_size = after - before;
+
+    fn check_trigger() { elapsed < horizon && twap_size > 0 }
+    fn action() { buy(target, twap_size, ask) }
+}

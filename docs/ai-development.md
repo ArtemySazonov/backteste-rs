@@ -10,7 +10,7 @@ This repository uses a small, shared AI guidance pack. Root [AGENTS.md](../AGENT
 
 ## Onboarding
 
-1. Read `AGENTS.md`.
+1. Read `AGENTS.md` and the [repository rules](../CONTRIBUTING.md).
 2. Inspect `git status --short --branch` and preserve unrelated changes.
 3. Read the canonical contract and the owning source module.
 4. Select the focused skill from the table.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::decimal::DecimalSum;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Valuation {
@@ -16,16 +17,45 @@ impl Valuation {
     }
 }
 
+#[derive(Default)]
+struct CurrencyTotals {
+    cash: Decimal,
+    realized_pnl: Decimal,
+    securities: DecimalSum,
+    unrealized_pnl: DecimalSum,
+}
+
+impl CurrencyTotals {
+    fn finish(self) -> Result<Valuation, String> {
+        Ok(Valuation {
+            cash: self.cash,
+            realized_pnl: self.realized_pnl,
+            securities: self.securities.finish()?,
+            unrealized_pnl: self.unrealized_pnl.finish()?,
+        })
+    }
+}
+
 impl Ledger {
     pub fn valuation(
         &self,
         marks: &BTreeMap<String, Decimal>,
     ) -> Result<BTreeMap<String, Valuation>, String> {
+        self.totals(marks)?
+            .into_iter()
+            .map(|(code, totals)| Ok((code.to_owned(), totals.finish()?)))
+            .collect()
+    }
+
+    fn totals(
+        &self,
+        marks: &BTreeMap<String, Decimal>,
+    ) -> Result<BTreeMap<&str, CurrencyTotals>, String> {
         let mut out = BTreeMap::new();
         for (code, b) in self.balances() {
             out.insert(
-                code.clone(),
-                Valuation {
+                code.as_str(),
+                CurrencyTotals {
                     cash: b.total_cash()?,
                     realized_pnl: b.realized_pnl,
                     ..Default::default()
@@ -44,11 +74,10 @@ impl Ledger {
                 p.quantity < 0,
             )?;
             let pnl = value.checked_sub(p.basis)?;
-            let v = out.entry(p.terms.currency.clone()).or_default();
-            v.unrealized_pnl = v.unrealized_pnl.checked_add(pnl)?;
-            v.securities =
-                v.securities
-                    .checked_add(if p.terms.margined() { pnl } else { value })?;
+            let v = out.entry(&p.terms.currency).or_default();
+            v.unrealized_pnl.add(pnl);
+            v.securities
+                .add(if p.terms.margined() { pnl } else { value });
         }
         Ok(out)
     }
@@ -60,23 +89,27 @@ impl Ledger {
         marks: &BTreeMap<String, Decimal>,
         rates: &BTreeMap<String, Decimal>,
     ) -> Result<Decimal, String> {
-        let mut total = ZERO;
-        for (code, v) in self.valuation(marks)? {
-            let amount = v.equity()?;
+        let unit = Decimal::new(1, 0)?;
+        if rates.get("RUB").is_some_and(|&rate| rate != unit) {
+            return Err("RUB per RUB must be one".into());
+        }
+        let mut total = DecimalSum::default();
+        for (code, balances) in self.totals(marks)? {
+            let amount = balances.finish()?.equity()?;
             if amount == ZERO {
                 continue;
             }
-            let rate = if code == "RUB" {
-                Decimal::new(1, 0)?
+            if code == "RUB" {
+                total.add(amount);
             } else {
-                *rates
-                    .get(&code)
+                let rate = *rates
+                    .get(code)
                     .filter(|r| **r > ZERO)
-                    .ok_or_else(|| format!("missing positive RUB rate for {code}"))?
-            };
-            total = total.checked_add(amount.checked_mul(rate)?)?;
+                    .ok_or_else(|| format!("missing positive RUB rate for {code}"))?;
+                total.add_product(amount, rate);
+            }
         }
-        Ok(total)
+        Ok(total.finish()?)
     }
 
     /// FX translation sensitivity on current balances with asset marks fixed.

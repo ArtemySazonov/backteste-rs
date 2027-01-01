@@ -95,9 +95,15 @@ fn transform_batch(
     }
     for key in dict.keys() {
         let name = key.extract::<String>()?;
-        if name.trim().is_empty() || name == "date" || batch.column_by_name(&name).is_some() {
+        // Arrow C field names are NUL-terminated. Reject any name whose
+        // suffix would be lost before the cross-batch schema check.
+        if name.trim().is_empty()
+            || name.contains('\0')
+            || name == "date"
+            || batch.column_by_name(&name).is_some()
+        {
             return Err(invalid(format!(
-                "invalid or duplicate feature column {name}"
+                "invalid or duplicate feature column {name:?}"
             )));
         }
     }
@@ -134,6 +140,13 @@ fn archives(
         .is_some_and(|f| f.instruments != engine.config().instruments)
     {
         return Err("feature and backtest instruments must match".into());
+    }
+    if features
+        .as_ref()
+        .is_some_and(|f| f.replay.reject_trade_price_anomalies)
+        && !engine.config().replay.reject_trade_price_anomalies
+    {
+        return Err("strict features require reject_trade_price_anomalies on the backtest".into());
     }
     let job = ArchiveJob {
         paths: &paths,
@@ -254,6 +267,10 @@ impl BacktestEnginePy {
             .map(Into::into)
             .ok_or_else(|| runtime("unknown instrument or unavailable book"))
     }
+    #[getter]
+    fn trade_price_anomalies(&mut self) -> PyResult<u64> {
+        Ok(self.inner()?.stats().trade_price_anomalies)
+    }
     fn load_until(
         &mut self,
         py: Python<'_>,
@@ -294,7 +311,9 @@ impl BacktestEnginePy {
 
 #[pymodule]
 fn backteste_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    // PEP 440 spells a Cargo release candidate X.Y.Z-rc.N as X.Y.ZrcN.
+    let version = env!("CARGO_PKG_VERSION").replace("-rc.", "rc");
+    module.add("__version__", version)?;
     module.add_class::<iss::IssInstrumentMetadataPy>()?;
     module.add_class::<history::HistoryPy>()?;
     module.add_class::<history::CommandPy>()?;
