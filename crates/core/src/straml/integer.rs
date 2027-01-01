@@ -54,6 +54,7 @@ fn whole(n: Decimal) -> Option<u64> {
 impl Plan {
     pub fn compile(
         calculations: &[Calculation],
+        host_fields: usize,
         trigger: &Condition,
         lots: &Number,
         limit: Option<&Number>,
@@ -75,6 +76,7 @@ impl Plan {
             code: Vec::with_capacity(calculations.len() + 2),
             values: vec![0; INPUT_COUNT],
             variables: Vec::with_capacity(calculations.len()),
+            first_variable: INPUTS.len() + host_fields,
         };
         for calc in calculations {
             let input = builder.number(&calc.input)?;
@@ -140,6 +142,7 @@ struct Builder {
     code: Vec<Instruction>,
     values: Vec<u64>,
     variables: Vec<usize>,
+    first_variable: usize,
 }
 
 impl Builder {
@@ -158,7 +161,10 @@ impl Builder {
                     Some("bid_size") => Some(BID_SIZE),
                     Some("ask_size") => Some(ASK_SIZE),
                     Some(_) => None,
-                    None => self.variables.get(*i - INPUTS.len()).copied(),
+                    None => self
+                        .variables
+                        .get(i.checked_sub(self.first_variable)?)
+                        .copied(),
                 }
             }
             Number::Binary(Arithmetic::Add, a, b) => (Op::Add, a, b),

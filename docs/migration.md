@@ -1,5 +1,9 @@
 # Upgrading backteste-rs
 
+## 0.5.0rc2 development candidate
+
+Pin `0.5.0-rc.2` in Cargo and `0.5.0rc2` for Python. The [clocked StraML API](straml.md#standalone-decision-clock) adds `Program::compile` and `on_clock` for Rust hosts. Existing `Strategy` callers retain their quote boundaries and external parameter binding. To migrate, bind constants in the declaration, choose a fixed clock origin, sample only eligible as-of data and return an explicit decision. Retest any warm-up or gap behaviour. An inventory target is expressed in units, whereas a buy or sell specifies lots. The Python signatures and archive format are unchanged.
+
 ## 0.5.0rc1 development candidate
 
 This is the first candidate with the opt-in Rust [StraML module](straml.md). Version 0.4.1 has no StraML compiler. Bind parameters with `straml::Strategy::compile` and pass the result to `add_strategy` or call `on_quote` directly. Existing strategy factories and Python bindings are unchanged. Vendored builds need the updated core and its `peg` dependency.

@@ -17,14 +17,109 @@ enum Filter {
     Weighted(Vec<BigInt>),
 }
 
-pub(super) struct Window {
+/// Keep exact lag values and a bounded-state exponential mean. The
+/// existing exact finite convolution backs SMA, weighted MA and AR.
+pub(super) struct Window(Series);
+
+enum Series {
+    Convolution(Convolution),
+    Lag {
+        len: usize,
+        queue: VecDeque<Decimal>,
+    },
+    Ema {
+        len: usize,
+        count: usize,
+        mean: BigInt,
+    },
+}
+
+impl Window {
+    pub(super) fn lag(len: usize) -> Result<Self, String> {
+        Self::bounded(len)?;
+        Ok(Self(Series::Lag {
+            len,
+            queue: VecDeque::with_capacity(len),
+        }))
+    }
+    pub(super) fn ema(len: usize) -> Result<Self, String> {
+        Self::bounded(len)?;
+        Ok(Self(Series::Ema {
+            len,
+            count: 0,
+            mean: BigInt::ZERO,
+        }))
+    }
+    fn bounded(len: usize) -> Result<(), String> {
+        if (1..=MAX_LAGS).contains(&len) {
+            Ok(())
+        } else {
+            Err(format!("expected 1..={MAX_LAGS} samples"))
+        }
+    }
+    pub(super) fn ma(len: usize, decay: Decimal) -> Result<Self, String> {
+        Ok(Self(Series::Convolution(Convolution::ma(len, decay)?)))
+    }
+    pub(super) fn ar(coefficients: Vec<Decimal>) -> Result<Self, String> {
+        Ok(Self(Series::Convolution(Convolution::ar(coefficients)?)))
+    }
+    pub(super) fn len(&self) -> usize {
+        match &self.0 {
+            Series::Convolution(f) => f.len(),
+            Series::Lag { len, .. } | Series::Ema { len, .. } => *len,
+        }
+    }
+    pub(super) fn clear(&mut self) {
+        match &mut self.0 {
+            Series::Convolution(f) => f.clear(),
+            Series::Lag { queue, .. } => queue.clear(),
+            Series::Ema { count, mean, .. } => {
+                *count = 0;
+                *mean = BigInt::ZERO;
+            }
+        }
+    }
+    pub(super) fn push(&mut self, value: Decimal) -> Result<Option<Decimal>, String> {
+        match &mut self.0 {
+            Series::Convolution(f) => f.push(value),
+            Series::Lag { len, queue } => {
+                let prior = if queue.len() == *len {
+                    queue.pop_front()
+                } else {
+                    None
+                };
+                queue.push_back(value);
+                Ok(prior)
+            }
+            Series::Ema { len, count, mean } => {
+                // Warm up on the arithmetic mean, then alpha = 2/(n+1).
+                // Accumulate the seed at full input precision. Keep the
+                // recursive mean on the same display grid as the other filters.
+                if *count < *len {
+                    *mean += scaled(value);
+                    *count += 1;
+                    if *count < *len {
+                        return Ok(None);
+                    }
+                    *mean /= BigInt::from(*len) * RESCALE;
+                } else {
+                    let numerator = &*mean * (*len - 1) * RESCALE + scaled(value) * 2;
+                    *mean = numerator / (BigInt::from(*len + 1) * RESCALE);
+                }
+                Ok(Some(Decimal::from_wide(mean.clone(), PRECISION)?))
+            }
+        }
+    }
+}
+
+struct Convolution {
     filter: Filter,
     divisor: BigInt,
     samples: VecDeque<BigInt>,
 }
 
-impl Window {
-    pub(super) fn ma(max_lag: usize, decay: Decimal) -> Result<Self, String> {
+impl Convolution {
+    fn ma(max_lag: usize, decay: Decimal) -> Result<Self, String> {
         if !(1..=MAX_LAGS).contains(&max_lag) {
             return Err(format!("ma requires 1..={MAX_LAGS} samples"));
         }
@@ -155,6 +250,10 @@ mod tests {
     #[test]
     fn long_decay_and_wide_values_only_fail_on_final_overflow() {
         let max = Decimal::new(i128::MAX, 0).unwrap();
+        let mut ema = Window::ema(2).unwrap();
+        assert_eq!(ema.push(max), Ok(None));
+        assert_eq!(ema.push(max), Ok(Some(max)));
+        assert_eq!(ema.push(max), Ok(Some(max)));
         let mut ma = Window::ma(MAX_LAGS, d("0.98765")).unwrap();
         for _ in 1..MAX_LAGS {
             assert_eq!(ma.push(max), Ok(None));

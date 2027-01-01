@@ -43,6 +43,8 @@ cargo bench --locked -p backteste-rs-core --bench replay -- straml
 | `throttled` | 1 millisecond | 2 orders across two one-second windows |
 | `ma_ar` | 1 second | 993 orders after warming a 32-sample weighted average and a two-coefficient forecast |
 
+`straml/clock_twap` supplies a fresh snapshot at each of 1,024 one-second decision boundaries. The [clock example](../crates/core/examples/clock.straml) runs with a 1,024-lot parent over 1,024 seconds. The parity test verifies one lot at the current ask on every check. This case ends at the lot-denominated decision, before a host converts to units.
+
 ### Compare TWAP implementations
 
 The [parity test](../crates/core/tests/straml.rs) checks every decision, including skipped quotes, instrument, side, quantity and limit. Both implementations start at time zero with 1,024 lots and 1,024 one-second windows. Run the same tests and timed workloads with the commands below.
