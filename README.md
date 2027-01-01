@@ -6,7 +6,7 @@ Rust consumers can also use the [incremental L3 and L2, clocks and multi-asset l
 
 [Compose native strategies](docs/blocks.md) from reusable time schedules, exact volume signals, protective price limits and paper execution. The examples cover time-weighted average price (TWAP), an event trigger and a basic depth threshold.
 
-[Compile a StraML strategy](docs/straml.md) in the Rust core and use it with replay or an external quote feed. StraML first appears in the **0.5.0.rc1** development candidate. Version 0.4.1 predates StraML. Run `cargo run --locked -p backteste-rs-core --example straml` from this checkout for a parameterized TWAP.
+[Compile a StraML strategy](docs/straml.md) in the Rust core and use it with replay or an external quote feed. StraML first appears in the **0.5.0rc1** development candidate. Version 0.4.1 predates StraML. Run `cargo run --locked -p backteste-rs-core --example straml` from this checkout for a parameterized TWAP.
 
 The [documentation index](docs/README.md) includes the Rust API, Python and MOEX ISS metadata, and the release checks.
 
@@ -18,7 +18,7 @@ Keep the license and original credit with source and binary distributions. Mark 
 
 ## Install a release
 
-Download the [GitHub Packages source artifact](https://github.com/ArtemySazonov/backteste-rs/pkgs/container/backteste-rs). Follow the [digest-pinned Rust and Python installation](docs/release.md). Stable releases from `master` use `vMAJOR.MINOR.PATCH`. Candidates from `dev` use [feature counts](CONTRIBUTING.md#release-policy) and carry an `.rcN` suffix. Starting with the StraML candidate, the [release workflow](https://github.com/ArtemySazonov/backteste-rs/releases) includes tested wheels for CPython 3.12–3.14 on Linux, Windows and macOS.
+Download the [GitHub Packages source artifact](https://github.com/ArtemySazonov/backteste-rs/pkgs/container/backteste-rs). Follow the [digest-pinned Rust and Python installation](docs/release.md). Stable releases from `master` use `vMAJOR.MINOR.PATCH`. Candidates from `dev` use [feature counts](CONTRIBUTING.md#release-policy) and carry an `rcN` suffix. The [release workflow](.github/workflows/ci.yml) builds and tests wheels for CPython 3.12–3.14 on Linux, Windows and macOS.
 
 ## Get started from a checkout
 

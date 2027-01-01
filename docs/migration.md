@@ -1,6 +1,6 @@
 # Upgrading backteste-rs
 
-## 0.5.0.rc1 development candidate
+## 0.5.0rc1 development candidate
 
 This is the first candidate with the opt-in Rust [StraML module](straml.md). Version 0.4.1 has no StraML compiler. Bind parameters with `straml::Strategy::compile` and pass the result to `add_strategy` or call `on_quote` directly. Existing strategy factories and Python bindings are unchanged. Vendored builds need the updated core and its `peg` dependency.
 

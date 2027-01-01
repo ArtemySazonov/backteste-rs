@@ -61,11 +61,11 @@ Commit `Cargo.lock` with dependency changes. It pins CI and wheel builds. Downst
 
 ## Release policy
 
-Releases from `dev` must use `MAJOR.MINOR.PATCH.rcN`. The Git tag adds a leading `v`. **N is the number of distinct features since the last sync with `master`.** Count each `feature/<name>` once on the first-parent history of `dev`. Repeated merges of the same feature, extra commits, fixes, documentation and version bumps do not increase N. With no features the count is zero.
+Releases from `dev` must use `MAJOR.MINOR.PATCHrcN`. The Git tag adds a leading `v`. **N is the number of distinct features since the last sync with `master`.** Count each `feature/<name>` once on the first-parent history of `dev`. Repeated merges of the same feature, extra commits, fixes, documentation and version bumps do not increase N. With no features the count is zero.
 
 Keep the standard GitHub feature merge subject or Git's `Merge branch 'feature/<name>'` subject. For a squash, fast-forward or custom merge message, add a `Feature: <name>` trailer to the integration commit. Use one trailer per distinct feature. Explicit trailers take precedence over the branch name. Use the same identifier for follow-up work.
 
-Fetch both branches and tags with full history. On the candidate commit, run `python tools/package.py --candidate 0.5.0` with the intended base version. For example, merging `feature/straml` twice yields `v0.5.0.rc1`. Adding `feature/fees` yields `v0.5.0.rc2`.
+Fetch both branches and tags with full history. On the candidate commit, run `python tools/package.py --candidate 0.5.0` with the intended base version. For example, merging `feature/straml` twice yields `v0.5.0rc1`. Adding `feature/fees` yields `v0.5.0rc2`.
 
 Stable releases use `vMAJOR.MINOR.PATCH` on `master`. Follow the [release procedure](docs/release.md#publish-with-semantic-versioning) for version selection, package spellings, annotated tags and verification. A change to a previously published build needs a new version. Never increment N just to retry a build.
 

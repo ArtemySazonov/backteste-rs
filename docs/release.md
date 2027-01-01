@@ -4,7 +4,7 @@ GitHub Packages carries one portable OCI artifact at `ghcr.io/artemysazonov/back
 
 Use ORAS 1.5, stable Rust, Python and an empty destination directory. Find the immutable package digest and archive SHA-256 in `package.txt` on the [corresponding release](https://github.com/ArtemySazonov/backteste-rs/releases). Set `DIGEST` and `ARCHIVE_SHA256` to those 64 hexadecimal characters, excluding the `sha256:` prefixes. For a restricted package, first sign in with `oras login ghcr.io` using read-only package access.
 
-The examples below use the historical stable release 0.4.1, which predates StraML. For StraML, use the 0.5.0.rc1 checkout or a published package that includes the compiler. Candidate archive names use the Python spelling, for example `backteste_rs-0.5.0rc1.tar.gz`.
+The examples below use the historical stable release 0.4.1, which predates StraML. The first StraML candidate is `0.5.0rc1`. Its source archive is `backteste_rs-0.5.0rc1.tar.gz`. The [original prerelease](https://github.com/ArtemySazonov/backteste-rs/releases/tag/v0.5.0.rc1) retains its historical Git and OCI tags. Use its recorded digest for installation.
 
 ```sh
 set -eu
@@ -31,9 +31,11 @@ backteste-rs-core = { version = "=0.4.1", path = "engine/backteste_rs-0.4.1/crat
 
 Before 1.0, bump the minor for new interfaces and breaking changes. Reserve patches for compatible fixes. From 1.0, bump the major for incompatible changes, minor for compatible additions and patch for fixes. The first StraML candidate targets 0.5.0.
 
+Use the version in `pyproject.toml` for the release, OCI tag and archive names. Prefix that version with `v` for Git. Cargo requires a hyphen before a prerelease, so use `-rc.N` in the Rust manifests to keep the candidate number numeric.
+
 | Branch | Annotated Git tag | OCI version | Cargo version | Python version |
 | --- | --- | --- | --- | --- |
-| `dev` example | `v0.5.0.rc1` | `0.5.0.rc1` | `0.5.0-rc.1` | `0.5.0rc1` |
+| `dev` example | `v0.5.0rc1` | `0.5.0rc1` | `0.5.0-rc.1` | `0.5.0rc1` |
 | `master` example | `v0.5.0` | `0.5.0` | `0.5.0` | `0.5.0` |
 
 1. Coordinate publication in the tracking issue. Fetch both branches and tags with full history. On `dev`, run `python tools/package.py --candidate 0.5.0` with the intended base version. The [feature count](../CONTRIBUTING.md#release-policy) determines the suffix. This command only prints the expected tag.

@@ -190,8 +190,7 @@ jobs:
           oras cp --to-oci-layout "$package" "$RUNNER_TEMP/verified:$version"
           tar -cf dist/backteste-rs.oci.tar -C "$RUNNER_TEMP/verified" index.json oci-layout blobs
           oras pull --oci-layout "dist/backteste-rs.oci.tar:$version" -o "$RUNNER_TEMP/installed"
-          # Maturin uses the PEP 440 spelling for the source archive.
-          archive="backteste_rs-${version/.rc/rc}.tar.gz"
+          archive="backteste_rs-$version.tar.gz"
           cmp "$RUNNER_TEMP/installed/$archive" "dist/$archive"
       - name: Attach the tested wheels, source and package identity to the tag
         shell: bash
@@ -199,8 +198,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=()
-          if [[ "$GITHUB_REF_NAME" == *.rc* ]]; then
+          if [[ "$GITHUB_REF_NAME" =~ rc[0-9]+$ ]]; then
             flags+=(--prerelease --latest=false)
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "backteste-rs $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "backteste-rs ${GITHUB_REF_NAME#v}" \
             "${flags[@]}" --notes-file dist/package.txt dist/*

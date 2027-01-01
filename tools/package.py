@@ -18,7 +18,7 @@ ARTIFACT = "application/vnd.backteste-rs.source.v1"
 LAYER = ARTIFACT + "+gzip"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 BASE = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
-VERSION = re.compile(rf"({BASE})(?:\.rc({NUMBER}))?")
+VERSION = re.compile(rf"({BASE})(?:rc({NUMBER}))?")
 MASTER = "refs/remotes/origin/master"
 DEV = "refs/remotes/origin/dev"
 FEATURE_MERGE = re.compile(
@@ -32,11 +32,10 @@ def git(*args):
 
 
 def version():
-    # PEP 440 normalizes 0.5.0.rc1 to 0.5.0rc1 in distribution filenames.
     value = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
-    if not re.fullmatch(rf"{BASE}(?:rc{NUMBER})?", value):
-        raise ValueError("Expected a stable or normalized Python RC version")
-    return value.replace("rc", ".rc")
+    if not VERSION.fullmatch(value):
+        raise ValueError("Expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCHrcN")
+    return value
 
 
 def features():
@@ -70,7 +69,7 @@ def features():
 def candidate(base):
     if not re.fullmatch(BASE, base):
         raise ValueError("Expected MAJOR.MINOR.PATCH")
-    return f"{base}.rc{len(features())}"
+    return f"{base}rc{len(features())}"
 
 
 def version_key(match):
@@ -98,7 +97,8 @@ def check_release(tag, expected):
         if expected != required:
             raise ValueError(f"Feature count requires v{required}")
     for previous in git("tag", "--list", "v*").splitlines():
-        prior = VERSION.fullmatch(previous[1:])
+        # Include historical dotted tags when checking release order.
+        prior = VERSION.fullmatch(previous[1:].replace(".rc", "rc", 1))
         if prior and version_key(prior) > version_key(parsed):
             raise ValueError(f"A newer release exists at {previous}")
 
@@ -153,8 +153,7 @@ def build(dist, layout, tag=None):
     if tag:
         check_release(tag, release)
     verify_distribution.main(dist)
-    python_version = release.replace(".rc", "rc")
-    archive = dist / f"backteste_rs-{python_version}.tar.gz"
+    archive = dist / f"backteste_rs-{release}.tar.gz"
     revision = git("rev-parse", "HEAD")
     local = f"{layout.resolve()}:{release}"
     with tempfile.TemporaryDirectory() as work:
