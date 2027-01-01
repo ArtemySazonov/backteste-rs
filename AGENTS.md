@@ -6,6 +6,10 @@
 - Keep pending work from other iterations intact. Do not reset, stash, stage, commit, push, or run destructive hooks automatically.
 - Change only files owned by the current task. Human authorization and host policies control delegation and Git actions.
 
+## Task tracking
+
+Use [GitHub Issues](https://github.com/ArtemySazonov/backteste-rs/issues) as the project’s task tracker. Check for an existing issue before opening a new one. Keep the issue up to date and link it from related pull requests.
+
 ## Architecture
 
 - `crates/core` owns exact-decimal values, replay state, limits, fees, impact, strategies, and reports.
