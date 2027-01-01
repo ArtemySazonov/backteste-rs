@@ -48,7 +48,7 @@ Keep prior tags and digests for rollback. Never repoint a released version. A fa
 
 Use a single version for the four Rust crates, exact internal version constraints and the Python distribution. Commit the workspace lockfile. Rust applications that depend on the crates should pin the release or Git revision and keep their own lockfile.
 
-The Python package declares CPython 3.9 or newer. CI exercises Python 3.12 on Linux. An extension wheel targets the interpreter and platform named in its filename. Build and verify another wheel for each additional target.
+The Python package declares CPython 3.9 or newer. CI builds and tests CPython 3.12, 3.13 and 3.14 wheels on Linux, Windows and macOS (Darwin). All nine builds use the same source archive. The distribution job runs `python tools/verify_distribution.py dist --matrix` to reject missing, duplicate or mismatched wheels. Tag publication requires the complete set. GitHub Releases carries the wheels and source archive. The OCI package continues to carry the shared source archive.
 
 ## Checks
 

@@ -69,7 +69,7 @@ def publish(source, wheel, destination):
             raise OSError(f"{destination} already published, directory durability uncertain") from error
 
 
-def build(destination, offline=False):
+def build(destination, offline=False, source_dir=None):
     destination = destination.absolute()
     if os.path.lexists(destination):
         raise FileExistsError("Choose a new distribution directory")
@@ -91,8 +91,10 @@ def build(destination, offline=False):
         )
         if offline:
             env["CARGO_NET_OFFLINE"] = "true"
-        subprocess.run(["maturin", "sdist", "--out", dist], cwd=ROOT, env=env, check=True)
-        (source,) = dist.glob("backteste_rs-*.tar.gz")
+        if source_dir is None:
+            subprocess.run(["maturin", "sdist", "--out", dist], cwd=ROOT, env=env, check=True)
+            source_dir = dist
+        (source,) = source_dir.glob("backteste_rs-*.tar.gz")
         with tarfile.open(source) as archive:
             prefix = check_source(archive)
             archive.extractall(root, filter="data")
@@ -121,5 +123,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--source-dir", type=Path, help="build from one existing sdist")
     args = parser.parse_args()
-    build(args.destination, args.offline)
+    build(args.destination, args.offline, args.source_dir)

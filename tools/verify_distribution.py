@@ -1,6 +1,6 @@
-"""Verify attribution and package contents after building an sdist and a wheel."""
+"""Verify attribution and package contents for an sdist and its wheels."""
 
-import sys
+import argparse
 import tarfile
 import zipfile
 from email.parser import BytesParser
@@ -83,7 +83,30 @@ def check_source(archive):
     return prefix
 
 
-def main(dist):
+def check_matrix(source, wheels):
+    """Require one matching native wheel for every supported CI target."""
+    platforms = {
+        "Linux": ("manylinux", "linux_"),
+        "Windows": ("win_",),
+        "macOS": ("macosx_",),
+    }
+    missing = {
+        (os, python) for os in platforms for python in ("cp312", "cp313", "cp314")
+    }
+    expected = source.name.removesuffix(".tar.gz")
+    for wheel in wheels:
+        package, python, abi, platform = wheel.stem.rsplit("-", 3)
+        system = next(
+            (os for os, prefixes in platforms.items() if platform.startswith(prefixes)), None
+        )
+        if package != expected or abi != python or (system, python) not in missing:
+            raise ValueError(f"Unexpected or duplicate wheel: {wheel.name}")
+        missing.remove((system, python))
+    if missing:
+        raise ValueError(f"Missing wheels: {sorted(missing)}")
+
+
+def main(dist, *, matrix=False):
     (source,) = dist.glob("backteste_rs-*.tar.gz")
     with tarfile.open(source) as archive:
         check_source(archive)
@@ -91,6 +114,8 @@ def main(dist):
     wheels = list(dist.glob("backteste_rs-*.whl"))
     if not wheels:
         raise ValueError("No wheel to verify")
+    if matrix:
+        check_matrix(source, wheels)
     for wheel in wheels:
         check_wheel(wheel)
 
@@ -105,4 +130,8 @@ def check_wheel(wheel):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dist", type=Path)
+    parser.add_argument("--matrix", action="store_true", help="require the full CI wheel set")
+    args = parser.parse_args()
+    main(args.dist, matrix=args.matrix)

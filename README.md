@@ -18,7 +18,7 @@ Keep the license and original credit with source and binary distributions. Mark 
 
 ## Install a release
 
-Download the [GitHub Packages source artifact](https://github.com/ArtemySazonov/backteste-rs/pkgs/container/backteste-rs). Follow the [digest-pinned Rust and Python installation](docs/release.md). Stable releases from `master` use `vMAJOR.MINOR.PATCH`. Candidates from `dev` use [feature counts](CONTRIBUTING.md#release-policy) and carry an `.rcN` suffix. The matching [release](https://github.com/ArtemySazonov/backteste-rs/releases) records the manifest digest and a tested Linux wheel.
+Download the [GitHub Packages source artifact](https://github.com/ArtemySazonov/backteste-rs/pkgs/container/backteste-rs). Follow the [digest-pinned Rust and Python installation](docs/release.md). Stable releases from `master` use `vMAJOR.MINOR.PATCH`. Candidates from `dev` use [feature counts](CONTRIBUTING.md#release-policy) and carry an `.rcN` suffix. Starting with the StraML candidate, the [release workflow](https://github.com/ArtemySazonov/backteste-rs/releases) includes tested wheels for CPython 3.12–3.14 on Linux, Windows and macOS.
 
 ## Get started from a checkout
 

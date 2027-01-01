@@ -39,30 +39,87 @@ jobs:
       - run: cargo install cargo-audit --locked --version 0.23.0
       - run: cargo audit --deny yanked --deny unsound
 
-  python:
+  source:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python -m pip install 'maturin==1.16.0'
+      - run: python tools/notices.py --check
+      - run: maturin sdist --out dist
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: python-dist-source
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  python:
+    needs: source
+    name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python-version }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/cache@v4
         with:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: python-dist-source
+          path: target/source
       - run: python -m pip install 'maturin==1.16.0' 'pytest>=8,<10' pyarrow numpy
-      - run: python tools/notices.py --check
       - run: python -m unittest discover -s tools
-      - run: python tools/build_distribution.py dist
+      - run: python tools/build_distribution.py dist --source-dir target/source
       - run: python tools/verify_distribution.py dist
-      - run: python -m pip install --no-index --no-cache-dir --no-deps --force-reinstall dist/*.whl
+      - name: Install the wheel built for this interpreter
+        shell: bash
+        run: python -m pip install --no-index --no-cache-dir --no-deps --force-reinstall dist/*.whl
       - run: python -I -m pytest -v tests
       - run: python -I examples/two_days.py
       - run: python -I examples/alternative_history.py
       - run: python -I benchmarks/feature_pipeline.py --rows 2049 --batch-size 512
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: python-dist-${{ runner.os }}-${{ matrix.python-version }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  distribution:
+    needs: python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: python-dist-*
+          merge-multiple: true
+          path: dist
+      - run: python tools/verify_distribution.py dist --matrix
       - name: Install ORAS 1.5.0 for this job
         run: |
           cd "$RUNNER_TEMP"
@@ -83,7 +140,7 @@ jobs:
           retention-days: 7
 
   package:
-    needs: [rust, audit, python]
+    needs: [rust, audit, distribution]
     if: github.event_name == 'push' && github.repository == 'ArtemySazonov/backteste-rs' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -136,7 +193,7 @@ jobs:
           # Maturin uses the PEP 440 spelling for the source archive.
           archive="backteste_rs-${version/.rc/rc}.tar.gz"
           cmp "$RUNNER_TEMP/installed/$archive" "dist/$archive"
-      - name: Attach the tested wheel, source and package identity to the tag
+      - name: Attach the tested wheels, source and package identity to the tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

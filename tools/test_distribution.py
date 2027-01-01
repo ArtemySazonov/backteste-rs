@@ -46,6 +46,46 @@ class DistributionTests(unittest.TestCase):
         with tarfile.open(self.source) as archive, self.assertRaisesRegex(ValueError, "lib.rs"):
             verify_distribution.check_source(archive)
 
+    def test_build_uses_one_verified_shared_archive(self):
+        destination = self.root / "dist"
+
+        def build_wheel(args, *, cwd, env, check):
+            self.assertEqual(args[:2], ["maturin", "build"])
+            self.assertEqual((cwd / "crates/core/src/lib.rs").read_bytes(), self.src.read_bytes())
+            output = args[args.index("--out") + 1]
+            output.mkdir()
+            (output / "backteste_rs-fixture.whl").write_bytes(b"wheel")
+
+        with (
+            patch("subprocess.check_output", return_value=b""),
+            patch("subprocess.run", side_effect=build_wheel) as run,
+            patch("build_distribution.check_wheel"),
+        ):
+            build_distribution.build(destination, source_dir=self.root)
+            run.assert_called_once()
+            self.assertEqual((destination / self.source.name).read_bytes(), self.source.read_bytes())
+            self.src.write_text("changed")
+            with self.assertRaisesRegex(ValueError, "lib.rs"):
+                build_distribution.build(self.root / "second", source_dir=self.root)
+            run.assert_called_once()
+
+    def test_wheel_matrix_requires_every_platform_and_interpreter_once(self):
+        wheels = [
+            Path(f"backteste_rs-fixture-{py}-{py}-{platform}.whl")
+            for py in ("cp312", "cp313", "cp314")
+            for platform in ("manylinux_2_34_x86_64", "win_amd64", "macosx_11_0_arm64")
+        ]
+        verify_distribution.check_matrix(self.source, wheels)
+        with self.assertRaisesRegex(ValueError, "Missing wheels"):
+            verify_distribution.check_matrix(self.source, wheels[:-1])
+        for last in [
+            wheels[0],
+            Path("backteste_rs-other-cp314-cp314-macosx_11_0_arm64.whl"),
+            Path("backteste_rs-fixture-cp314-cp313-macosx_11_0_arm64.whl"),
+        ]:
+            with self.subTest(wheel=last), self.assertRaisesRegex(ValueError, "Unexpected"):
+                verify_distribution.check_matrix(self.source, [*wheels[:-1], last])
+
     def test_strategy_source_must_match_the_checkout(self):
         self.strategy.write_text("strategy different")
         with tarfile.open(self.source) as archive, self.assertRaisesRegex(

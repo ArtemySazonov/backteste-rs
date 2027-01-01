@@ -71,7 +71,7 @@ Stable releases use `vMAJOR.MINOR.PATCH` on `master`. Follow the [release proced
 
 ## Check a release
 
-Use a clean checkout and a fresh Python 3.12 environment with maturin 1.12 or later, pytest, NumPy and PyArrow. Choose a new output directory. With the locked Cargo dependencies cached, run the following from the repository root.
+Use a clean checkout and a fresh CPython 3.12, 3.13 or 3.14 environment with maturin 1.12 or later, pytest, NumPy and PyArrow. CI runs the [wheel checks](docs/python-testing.md) on Linux, Windows and macOS for each interpreter. Choose a new output directory. With the locked Cargo dependencies cached, run the following from the repository root.
 
 ```sh
 python tools/notices.py --check

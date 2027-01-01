@@ -60,7 +60,7 @@ Divide the difference in batch times by 1,024 for the extra time per input quote
 
 ## ZIP to Parquet
 
-Build and install the release wheel in a virtual environment on Linux or macOS.
+Build and install the release wheel in a virtual environment on Linux, macOS or Windows.
 
 ```sh
 python -m pip install 'maturin>=1.12,<2' pyarrow numpy
@@ -69,6 +69,6 @@ python benchmarks/feature_pipeline.py --rows 1000000 --batch-size 65536
 python benchmarks/feature_pipeline.py --rows 1000000 --batch-size 1024
 ```
 
-The driver generates one compressed MOEX fixture with at most three active orders. Each mode runs in a fresh process against the same ZIP. The timer covers decompression through publication of the Parquet output, excluding fixture generation and Python imports. Peak resident memory covers the worker from process startup through export, including Python and PyArrow. The JSON lines also report input throughput, callback count and total Parquet bytes.
+The driver generates one compressed MOEX fixture with at most three active orders. Each mode runs in a fresh process against the same ZIP. The timer covers decompression through publication of the Parquet output, excluding fixture generation and Python imports. Peak resident memory covers the worker from process startup through export, including Python and PyArrow. On Windows and other systems without Python's `resource` module, `peak_rss_mib` is `null`. Both modes still validate row counts, and custom mode checks that the callback ran. The JSON lines also report input throughput, callback count and total Parquet bytes.
 
 Both modes compute native spread, midprice and imbalance. The custom mode additionally transfers Arrow batches into Python, computes relative spread with PyArrow, and writes the extra column. The difference measures the combined callback, computation and storage costs. Compare batch sizes at a fixed row count to inspect how frequently the runtime crosses the language boundary. The synthetic workload does not establish performance on a real trading day.
