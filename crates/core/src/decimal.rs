@@ -1,5 +1,8 @@
 //! Canonical base-ten values. Native checked arithmetic handles ordinary prices.
 //! Wider intermediates are used only when an exact result might otherwise be lost.
+mod sum;
+pub(crate) use sum::DecimalSum;
+
 use num_bigint::BigInt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cmp::Ordering;
@@ -102,6 +105,20 @@ impl Decimal {
         self.sum(other, true)
     }
 
+    /// Apply (incoming, outgoing) amounts without forcing any intermediate
+    /// balance or the net of an individual pair to fit in a Decimal.
+    pub(crate) fn checked_net(
+        self,
+        flows: impl Iterator<Item = (Self, Self)>,
+    ) -> Result<Self, DecimalError> {
+        let mut total = DecimalSum::new(self);
+        for (incoming, outgoing) in flows {
+            total.add(incoming);
+            total.subtract(outgoing);
+        }
+        total.finish()
+    }
+
     pub fn checked_mul(self, other: Self) -> Result<Self, DecimalError> {
         let scale = self.scale + other.scale;
         if let Some(product) = self.coefficient.checked_mul(other.coefficient) {
@@ -134,6 +151,50 @@ impl Decimal {
         let numerator = BigInt::from(self.coefficient) * BigInt::from(10).pow(numerator_scale);
         let denominator = BigInt::from(other.coefficient) * BigInt::from(10).pow(denominator_scale);
         Self::from_wide(numerator / denominator, precision)
+    }
+
+    /// Compute `self * numerator / denominator` with one truncation toward
+    /// zero. Only the final coefficient must fit in i128. This avoids
+    /// overflowing a temporary basis when closing part of a large position.
+    pub fn checked_mul_div_u64(
+        self,
+        numerator: u64,
+        denominator: u64,
+        precision: u32,
+    ) -> Result<Self, DecimalError> {
+        self.checked_mul_div(
+            Self::new(numerator.into(), 0)?,
+            Self::new(denominator.into(), 0)?,
+            precision,
+        )
+    }
+
+    pub(crate) fn checked_mul_div(
+        self,
+        numerator: Self,
+        denominator: Self,
+        precision: u32,
+    ) -> Result<Self, DecimalError> {
+        if precision > MAX_DECIMAL_SCALE {
+            return Err(DecimalError::Invalid);
+        }
+        if denominator.coefficient == 0 {
+            return Err(DecimalError::DivisionByZero);
+        }
+        let scale = self.scale + numerator.scale;
+        if let Some(product) = self.coefficient.checked_mul(numerator.coefficient) {
+            let value = Self::normalized(product, scale);
+            if value.scale <= MAX_DECIMAL_SCALE {
+                return value.checked_div(denominator, precision);
+            }
+        }
+        let target = precision + denominator.scale;
+        let scaled = BigInt::from(self.coefficient)
+            * numerator.coefficient
+            * BigInt::from(10).pow(target.saturating_sub(scale));
+        let divisor = BigInt::from(denominator.coefficient)
+            * BigInt::from(10).pow(scale.saturating_sub(target));
+        Self::from_wide(scaled / divisor, precision)
     }
 
     pub fn checked_mul_u64(self, value: u64) -> Result<Self, DecimalError> {
@@ -277,6 +338,26 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn proration_and_offsetting_flows_use_the_final_range(
+            a in any::<i128>(), b in any::<i128>(), c in any::<i128>(),
+            x in 0..=38u32, y in 0..=38u32, z in 0..=38u32, precision in 0..=38u32,
+        ) {
+            let amount = Decimal::new(a, x).unwrap();
+            let numerator = Decimal::new(b, y).unwrap();
+            let denominator = Decimal::new(c, z).unwrap();
+            let expected = if c == 0 {
+                Err(DecimalError::DivisionByZero)
+            } else {
+                let dividend = BigInt::from(a) * b * BigInt::from(10).pow(precision + z);
+                let divisor = BigInt::from(c) * BigInt::from(10).pow(x + y);
+                Decimal::from_wide(dividend / divisor, precision)
+            };
+            prop_assert_eq!(amount.checked_mul_div(numerator, denominator, precision), expected);
+            let flows = [(numerator, denominator), (denominator, numerator)];
+            prop_assert_eq!(amount.checked_net(flows.into_iter()), Ok(amount));
+        }
+
         #[test]
         fn round_trip_and_compare_against_wide_arithmetic(a in any::<i128>(), b in any::<i128>(), x in 0..=38u32, y in 0..=38u32) {
             let left = Decimal::new(a,x).unwrap();

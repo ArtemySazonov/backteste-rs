@@ -11,6 +11,6 @@ The Python package declares CPython 3.9 or newer. CI exercises Python 3.12 on Li
 - Run both examples and the small benchmark smoke test in [CI](../.github/workflows/ci.yml). Keep benchmark results separate from correctness claims.
 - Verify that the distribution contains no source market data, credentials, private strategies or generated research output.
 
-PyO3 0.29 uses `Python::detach` for native replay. Maturin 1.9.4 or newer configures extension builds separately from Rust test executables. When testing Rust locally, use a Python installation with development libraries and set `PYO3_PYTHON` to the intended interpreter.
+PyO3 0.29 uses `Python::detach` for native replay. Maturin 1.12 or newer configures extension builds separately from Rust test executables. When testing Rust locally, use a Python installation with development libraries and set `PYO3_PYTHON` to the intended interpreter.
 
 Store the exact source revision, lockfile, tested wheels and interpreter details together. To roll back, reinstall a verified matching wheel and restore the consuming application's previous Rust dependency pin. Re-run a known study before using a new release on a larger archive.

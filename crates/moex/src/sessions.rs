@@ -1,7 +1,8 @@
 //! Discover externally dated sessions without extracting or changing the input.
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use backteste_rs_core::{parse_session_date, EventSource};
 use zip::{CompressionMethod, ZipArchive};
@@ -20,6 +21,53 @@ pub struct Session {
     pub member: Option<String>,
     size: u64,
     crc32: Option<u32>,
+    version: InputVersion,
+}
+
+/// File metadata used to detect changes between session discovery and EOF.
+/// This avoids retaining a file handle per day. Inputs must remain immutable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InputVersion {
+    size: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl InputVersion {
+    /// Capture the version of the actual open file used by a reader.
+    pub fn from_file(file: &File) -> Result<Self, String> {
+        Self::new(file.metadata().map_err(|e| e.to_string())?)
+    }
+
+    fn new(meta: Metadata) -> Result<Self, String> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        if !meta.is_file() {
+            return Err("expected a regular file".into());
+        }
+        Ok(Self {
+            size: meta.len(),
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+
+    /// Recheck the named input so a replacement during replay also fails.
+    pub fn verify_path(&self, path: &Path) -> Result<(), String> {
+        self.verify(Self::new(path.metadata().map_err(|e| e.to_string())?)?)
+    }
+
+    fn verify(&self, current: Self) -> Result<(), String> {
+        if self.size != current.size {
+            return Err("input byte count changed after discovery".into());
+        }
+        if *self != current {
+            return Err("input changed after discovery".into());
+        }
+        Ok(())
+    }
 }
 
 pub fn validate_date(date: &str) -> Result<(), String> {
@@ -119,23 +167,21 @@ fn open_zip(mut file: File) -> Result<ZipArchive<File>, String> {
 
 fn scan(path: &Path, sessions: &mut Vec<Session>) -> Result<(), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
-    let meta = file.metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file() {
-        return Err("expected a regular file".into());
-    }
+    let version = InputVersion::from_file(&file)?;
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
     {
-        if meta.len() > MAX_FILE_BYTES {
+        if version.size > MAX_FILE_BYTES {
             return Err("order log exceeds size limit".into());
         }
         sessions.push(Session {
             date: date_from_name(path)?,
             path: path.to_owned(),
             member: None,
-            size: meta.len(),
+            size: version.size,
             crc32: None,
+            version,
         });
         return Ok(());
     }
@@ -177,6 +223,7 @@ fn scan(path: &Path, sessions: &mut Vec<Session>) -> Result<(), String> {
             member: Some(name.into_owned()),
             size: entry.size(),
             crc32: Some(entry.crc32()),
+            version,
         });
     }
     if sessions.len() == before {
@@ -192,7 +239,9 @@ pub fn discover(paths: &[PathBuf]) -> Result<Vec<Session>, String> {
     }
     let mut sessions = Vec::new();
     for path in paths {
-        scan(path, &mut sessions).map_err(|e| format!("{}: {e}", path.display()))?;
+        // A callback can change the working directory before a later replay.
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        scan(&path, &mut sessions).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     sessions.sort_by(|a, b| a.date.cmp(&b.date));
     for pair in sessions.windows(2) {
@@ -226,7 +275,8 @@ impl Session {
     }
 
     /// The inclusive prefix excludes the old future from the event stream.
-    /// Drain the rest as bytes so ZIP size and checksum checks still apply.
+    /// Drain the remaining record timestamps before reporting EOF so that
+    /// a later regression cannot hide an earlier event on another symbol.
     pub fn replay_through<T>(
         &self,
         cutoff_micros: u64,
@@ -245,7 +295,8 @@ impl Session {
     ) -> Result<T, String> {
         let replay = || {
             let file = File::open(&self.path).map_err(|e| e.to_string())?;
-            if let Some(name) = &self.member {
+            self.version.verify(InputVersion::from_file(&file)?)?;
+            let result = if let Some(name) = &self.member {
                 let mut zip = open_zip(file)?;
                 let member = zip.by_name(name).map_err(|e| e.to_string())?;
                 if member.size() != self.size || Some(member.crc32()) != self.crc32 {
@@ -254,7 +305,9 @@ impl Session {
                 replay_reader(member, self.size, cutoff, f)
             } else {
                 replay_reader(file, self.size, cutoff, f)
-            }
+            }?;
+            self.version.verify_path(&self.path)?;
+            Ok::<_, String>(result)
         };
         replay().map_err(|e| format!("{}: {e}", self.label()))
     }
@@ -280,9 +333,6 @@ fn replay_reader<T>(
     }
     let line = source.line;
     drop(source);
-    if cutoff.is_some() {
-        io::copy(&mut bounded, &mut io::sink()).map_err(|err| err.to_string())?;
-    }
     if bounded.limit() != 1 {
         return Err(format!(
             "line {line}: actual byte count differs from declared size {size}"

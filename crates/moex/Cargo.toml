@@ -2,6 +2,8 @@
 name = "backteste-rs-moex"
 version = "0.3.0"
 edition = "2021"
+authors.workspace = true
+license-file = "../../LICENSE"
 description = "Streaming reader for dated MOEX Full Orders Logs"
 repository = "https://github.com/ArtemySazonov/backteste-rs"
 

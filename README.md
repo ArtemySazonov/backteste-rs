@@ -8,6 +8,12 @@ Rust consumers can also use the [incremental L3 and L2, clocks and multi-asset l
 
 The [documentation index](docs/README.md) includes the Rust API, Python and MOEX ISS metadata, and the release checks.
 
+## License and attribution
+
+**[backteste-rs by Artemy Sazonov](https://github.com/ArtemySazonov/backteste-rs)** is distributed under the [backteste-rs Source Available License 1.0](LICENSE). It permits commercial and personal use, modification and redistribution with attribution. It prohibits using Anthropic products, including Claude, renamed versions and integrations, to access or work on the repository or its covered material. This is a custom source-available license. It does not meet the Open Source Definition.
+
+Keep the license and original credit with source and binary distributions. Mark your changes. See [third-party notices](THIRD_PARTY_NOTICES) for dependency terms. Supply your own authorized market data.
+
 ## Get started
 
 Use stable Rust and a Python virtual environment. The extension has no required Python runtime dependencies. Install PyArrow for Python feature callbacks and to read the examples' output.
@@ -15,7 +21,7 @@ Use stable Rust and a Python virtual environment. The extension has no required 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install 'maturin>=1.9.4,<2' pyarrow numpy
+python -m pip install 'maturin>=1.12,<2' pyarrow numpy
 maturin develop --release --locked
 python examples/two_days.py
 ```
@@ -27,6 +33,8 @@ python examples/two_days.py
 Paper backtests update cash, inventory and P&L and log VWAP and executed volume for each order. Two simultaneous orders see the same historical liquidity. Use `quote_only=True` in `BacktestConfig` for estimates without portfolio accounting or risk checks.
 
 Risk rejections normally appear in reports. Set `fail_on_rejection=True` in `BacktestConfig` to stop on the first rejected strategy order. Malformed input and arithmetic errors always stop replay.
+
+Check `report.trade_price_anomalies` before relying on marks or portfolio results. Pass `reject_trade_price_anomalies=True` to the backtest configuration when positive order prices are firm execution bounds. See [feed quality and the replay policy](docs/core.md).
 
 Use `engine.load_until(paths, date, cutoff)` to reconstruct one point in a session. To change liquidity in a separate scenario, pass `replay_future=True` to `AlternativeHistory`. Rust interleaves your commands with later historical adds and cancellations and computes fresh trades against the changed book. The result is a replayable Parquet order log. With the default `replay_future=False`, only your commands follow the cutoff.
 
@@ -83,7 +91,7 @@ print(report.feature_count)
 
 Omit `python_features` for fully native execution. To export features during trading, pass `features=features` and optionally `python_features=relative_spread` to `run_archives`. Both configs must use the same instruments in the same order. Replay limits come from `BacktestConfig` in combined runs and from `FeatureConfig` in standalone runs.
 
-Callbacks receive PyArrow RecordBatches via the Arrow C interface. Return a dictionary of new, equal-length columns with stable names, order and types across batches and days. Use flat typed arrays of integers, float32/64, Boolean, UTF-8 strings, date32 or timestamps. Use explicitly typed nulls. The final batch of each day may be short. Callbacks run only for export and cannot feed signals into trading. The GIL is released during native replay.
+Callbacks receive PyArrow RecordBatches via the Arrow C interface. Return a dictionary of new, equal-length columns with stable names, order and types across batches and days. Use flat typed arrays of integers, float32/64, Boolean, UTF-8 strings, date32 or timestamps. Parquet export converts second timestamps to milliseconds with checked scaling, preserving time zones and nulls. Use explicitly typed nulls. The final batch of each day may be short. Callbacks run only for export and cannot feed signals into trading. The GIL is released during native replay.
 
 ## Read results
 
@@ -101,7 +109,11 @@ Read a dataset with `pyarrow.parquet.read_table("results/run-001/orders")`. Use 
 
 ## Validation and limits
 
-The archive workflow stops on inconsistent selected orders, incomplete trades, resource limits or output errors. It discards staged results. Use a fresh engine after failure. The original 2020 sample and exchange PDFs are absent from Git. A recorded NVTK overfill is reproduced in a synthetic regression. Full historical replay and production-scale performance need verification with representative archives.
+The archive workflow stops on inconsistent selected orders, incomplete trades, resource limits or output errors. Use a fresh engine after failure. Keep the sources immutable throughout a run. ZIP members stream directly from their archives. Metadata checks detect ordinary input changes and replacements. Use independent content hashes for archival verification.
+
+Use a new name for each output. A run publishes one completed directory. Alternative history publishes one completed Parquet file. The writer syncs the files before promoting them without replacing a competing destination. Unix builds also sync directories. If a final directory sync fails, the error says `already published`. Inspect the visible result before retrying. Earlier failures discard the stage on normal unwinding. A forced exit can leave a hidden draft. Filesystems without exclusive directory rename cannot publish archive runs.
+
+The original 2020 sample and exchange PDFs are absent from Git. A recorded NVTK overfill is reproduced in a synthetic regression. Full historical replay and production-scale performance need verification with representative archives.
 
 - [Engine behavior and extension points](docs/core.md)
 - [Feed contract](docs/moex-format.md) and [input limits](docs/moex-parser.md)

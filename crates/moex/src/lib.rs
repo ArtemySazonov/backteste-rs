@@ -10,7 +10,7 @@ use backteste_rs_core::{
 use csv_core::{ReadRecordResult, Reader};
 
 mod sessions;
-pub use sessions::{discover, validate_date, Session};
+pub use sessions::{discover, validate_date, InputVersion, Session};
 
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 
@@ -37,6 +37,7 @@ pub struct MoexEventSource<R> {
     ended: bool,
     failed: Option<FeedError>,
     cutoff_micros: Option<u64>,
+    previous_micros: u64,
 }
 
 impl<R: Read> MoexEventSource<R> {
@@ -51,6 +52,7 @@ impl<R: Read> MoexEventSource<R> {
             ended: false,
             failed: None,
             cutoff_micros: None,
+            previous_micros: 0,
         };
         let header = source.read_record().map_err(|e| format!("header: {e}"))?;
         if header != Some(HEADER) {
@@ -92,6 +94,11 @@ impl<R: Read> MoexEventSource<R> {
         if !self.raw.ends_with(b"\n") {
             self.raw.push(b'\n');
         }
+        // csv-core is deliberately permissive: e.g. a closing quote
+        // followed by another digit would concatenate the two tokens.
+        if self.raw.contains(&b'"') && !valid_quotes(&self.raw) {
+            return Err(format!("line {}: malformed CSV quoting", self.line));
+        }
         let mut ends = [0; HEADER.len()];
         let (result, consumed, _, count) =
             self.parser
@@ -115,6 +122,31 @@ impl<R: Read> MoexEventSource<R> {
         }
         Ok(Some(fields))
     }
+}
+
+/// Validate just the framing. csv-core still performs the actual unescaping.
+/// The usual unquoted record only pays for a single byte search.
+fn valid_quotes(raw: &[u8]) -> bool {
+    use Field::*;
+    enum Field {
+        Start,
+        Bare,
+        Quoted,
+        Closed,
+    }
+    let raw = raw.strip_suffix(b"\n").unwrap_or(raw);
+    let mut field = Start;
+    for &byte in raw.strip_suffix(b"\r").unwrap_or(raw) {
+        field = match (field, byte) {
+            (Start | Closed, b'"') => Quoted,
+            (Quoted, b'"') => Closed,
+            (Quoted, _) => Quoted,
+            (_, b',') => Start,
+            (Closed, _) | (Bare, b'"') => return false,
+            _ => Bare,
+        };
+    }
+    !matches!(field, Quoted)
 }
 
 impl MoexEventSource<File> {
@@ -147,22 +179,32 @@ impl<R: Read> MoexEventSource<R> {
     fn decode_event(&mut self) -> Result<Option<OrderEvent>, FeedError> {
         let sequence = self.next_sequence;
         let cutoff = self.cutoff_micros;
-        let Some(record) = self.read_record()? else {
-            return Ok(None);
-        };
-        let parsed = parse_timestamp(record[3].trim()).and_then(|time| {
-            if cutoff.is_some_and(|until| time.micros_since_midnight > until) {
-                Ok(None)
-            } else {
-                parse_record(&record, sequence, time).map(Some)
+        let mut previous = self.previous_micros;
+        let event = loop {
+            let Some(record) = self.read_record()? else {
+                return Ok(None);
+            };
+            let parsed = parse_timestamp(record[3].trim()).and_then(|time| {
+                let t = time.micros_since_midnight;
+                if t < previous {
+                    return Err("decreasing TIME across session rows".into());
+                }
+                previous = t;
+                if cutoff.is_some_and(|until| t > until) {
+                    // Drain the excluded suffix for global ordering and ZIP
+                    // integrity, leaving its order payload uninterpreted.
+                    Ok(None)
+                } else {
+                    parse_record(&record, sequence, time).map(Some)
+                }
+            });
+            if let Some(event) =
+                parsed.map_err(|message| FeedError(format!("line {}: {message}", self.line)))?
+            {
+                break event;
             }
-        });
-        let Some(event) =
-            parsed.map_err(|message| FeedError(format!("line {}: {message}", self.line)))?
-        else {
-            self.ended = true;
-            return Ok(None);
         };
+        self.previous_micros = previous;
         self.next_sequence = sequence
             .checked_add(1)
             .ok_or_else(|| FeedError(format!("line {}: record sequence overflow", self.line)))?;
@@ -177,8 +219,9 @@ fn parse_record(
 ) -> Result<OrderEvent, String> {
     let field = |index: usize| record[index].trim();
     let _source_no = parse_u64(field(0), "NO")?;
-    let instrument = field(1);
-    if instrument.is_empty() {
+    // SECCODE is opaque. Trimming it can merge two independent order books.
+    let instrument = record[1];
+    if instrument.trim().is_empty() {
         return Err("SECCODE is empty".into());
     }
     let side = match field(2) {
@@ -333,6 +376,39 @@ mod tests {
             .unwrap_err()
             .0
             .contains("line 2: record exceeds"));
+    }
+
+    #[test]
+    fn closing_quotes_must_end_a_field_and_escaped_quotes_are_preserved() {
+        let mut valid = source("3,\"A,\"\"1\"\"\",B,100000000,1,1,\"12.30\",\"4\",,\r\n");
+        let row = valid.next_event().unwrap().unwrap();
+        assert_eq!(row.instrument.0, "A,\"1\"");
+        assert_eq!(row.price.to_string(), "12.3");
+        assert_eq!(row.volume, 4);
+        for value in [r#""1"2"#, r#"1"2"#, r#""1" "#, r#""1"2"3""#] {
+            let mut input = source(&format!("1,A,B,100000000,1,1,{value},2,,\n"));
+            let err = input.next_event().unwrap_err();
+            assert!(err.0.contains("line 2: malformed CSV quoting"));
+            assert_eq!(input.next_event().unwrap_err(), err);
+        }
+    }
+
+    #[test]
+    fn cutoff_drains_time_order_without_interpreting_future_order_fields() {
+        let mut input = source("2,A,B,100000000,1,1,10,1,,\n1,B,X,110000000,2,1,BAD,1,,\n");
+        input.cutoff_micros = Some(36_000_000_000);
+        assert!(input.next_event().unwrap().is_some());
+        assert_eq!(input.next_event().unwrap(), None);
+        let mut bad = source(
+            "2,A,B,100000000,1,1,10,1,,\n1,B,B,110000000,2,1,1,1,,\n3,A,B,100000000,1,0,10,1,,\n",
+        );
+        bad.cutoff_micros = Some(36_000_000_000);
+        assert!(bad.next_event().unwrap().is_some());
+        assert!(bad
+            .next_event()
+            .unwrap_err()
+            .0
+            .contains("line 4: decreasing TIME"));
     }
 
     #[test]

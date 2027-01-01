@@ -210,3 +210,80 @@ fn transformed_schema_must_stay_stable_across_dates() {
         .contains("schema changed"));
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn feature_transform_cannot_relabel_native_observations() {
+    let root = tempfile::tempdir().unwrap();
+    let dest = root.path().join("run");
+    let mut transform = |batch: RecordBatch| {
+        let mut columns = batch.columns().to_vec();
+        columns[0] = std::sync::Arc::new(UInt64Array::from(vec![2, 1]));
+        RecordBatch::try_new(batch.schema(), columns).map_err(error)
+    };
+    let mut out = Output::new(&dest, 2, Some(&mut transform)).unwrap();
+    out.start_day("20240202").unwrap();
+    let symbol = InstrumentId("AAA".into());
+    out.feature(1, 1, &symbol, feature(None)).unwrap();
+    assert!(out
+        .feature(2, 2, &symbol, feature(Some(1.0)))
+        .unwrap_err()
+        .contains("native columns"));
+    assert!(out.finish(json!({})).is_err());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn failure_during_final_feature_flush_invalidates_the_engine() {
+    use backteste_rs_core::{
+        BacktestConfig, BacktestEngine, FeatureConfig, InstrumentConfig, ReplayConfig,
+    };
+    use pipeline::{run_archives, ArchiveJob};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let root = tempfile::tempdir().unwrap();
+    let dest = root.path().join("run");
+    let path = root.path().join("OrderLog20240202.txt");
+    fs::write(
+        &path,
+        concat!(
+            "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n",
+            "1,AAA,S,100000000,1,1,100,2,,\n"
+        ),
+    )
+    .unwrap();
+    let id = InstrumentId("AAA".to_owned());
+    let mut engine = BacktestEngine::new(BacktestConfig {
+        instruments: vec![InstrumentConfig {
+            id: id.clone(),
+            price_scale: 2,
+            quantity_scale: 0,
+        }],
+        starting_cash_rub: "1000".parse().unwrap(),
+        replay: ReplayConfig::default(),
+        strategies: vec![],
+    })
+    .unwrap();
+    let job = ArchiveJob {
+        paths: std::slice::from_ref(&path),
+        output_dir: &dest,
+        features: Some(&FeatureConfig::default()),
+        batch_size: 10,
+        strategies: vec![],
+    };
+    let mut transform = |_: RecordBatch| panic!("tail callback interrupted");
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        let _ = run_archives(&mut engine, job, Some(&mut transform));
+    }))
+    .is_err());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    assert!(path.exists());
+    assert!(engine.snapshot(&id).is_none());
+    let order = MarketOrder {
+        instrument: id,
+        side: Side::Buy,
+        quantity: 1,
+    };
+    assert_eq!(
+        engine.submit_market_order(order),
+        Err(ExecutionError::Unavailable)
+    );
+}

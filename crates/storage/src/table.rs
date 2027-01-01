@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arrow_array::builder::{Float64Builder, StringBuilder, UInt64Builder};
-use arrow_array::{ArrayRef, RecordBatch};
-use arrow_schema::{DataType, SchemaRef};
+use arrow_array::{types::TimestampMillisecondType, ArrayRef, RecordBatch, TimestampSecondArray};
+use arrow_schema::{DataType, Schema, SchemaRef, TimeUnit};
 use backteste_rs_core::{Decimal, InstrumentId};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
@@ -73,6 +73,43 @@ impl Column {
             Self::Text(b) => Arc::new(b.finish()),
         }
     }
+}
+
+/// Parquet has no logical seconds-only timestamp. Arrow's default fallback
+/// would publish a plain integer. Widen only these arrays, retaining the
+/// timezone, field metadata and validity mask of the input.
+fn parquet_timestamps(batch: RecordBatch) -> Result<RecordBatch, String> {
+    let source = batch.schema();
+    let seconds = |ty: &DataType| matches!(ty, DataType::Timestamp(TimeUnit::Second, _));
+    if !source
+        .fields()
+        .iter()
+        .any(|field| seconds(field.data_type()))
+    {
+        return Ok(batch);
+    }
+    let mut fields = source.fields().to_vec();
+    let mut columns = batch.columns().to_vec();
+    for (field, column) in fields.iter_mut().zip(&mut columns) {
+        let DataType::Timestamp(TimeUnit::Second, zone) = field.data_type() else {
+            continue;
+        };
+        let raw = column
+            .as_any()
+            .downcast_ref::<TimestampSecondArray>()
+            .ok_or("invalid second timestamp array")?;
+        let millis = raw
+            .try_unary::<_, TimestampMillisecondType, _>(|t| {
+                t.checked_mul(1000)
+                    .ok_or_else(|| format!("timestamp overflow in {}", field.name()))
+            })?
+            .with_timezone_opt(zone.clone());
+        let ty = DataType::Timestamp(TimeUnit::Millisecond, zone.clone());
+        *field = Arc::new(field.as_ref().clone().with_data_type(ty));
+        *column = Arc::new(millis);
+    }
+    let schema = Schema::new_with_metadata(fields, source.metadata().clone());
+    RecordBatch::try_new(Arc::new(schema), columns).map_err(error)
 }
 
 pub(super) struct Table<'a> {
@@ -191,10 +228,19 @@ impl<'a> Table<'a> {
         )
         .map_err(error)?;
         let batch = if let Some(transform) = &mut self.transform {
-            let native = batch.schema();
-            let result = transform(batch)?;
+            // Arrow clones share buffers. Appending columns normally requires
+            // only pointer comparisons, even for large batches.
+            let result = transform(batch.clone())?;
             if result.num_rows() != self.rows
-                || !result.schema_ref().fields().starts_with(native.fields())
+                || !result
+                    .schema_ref()
+                    .fields()
+                    .starts_with(batch.schema_ref().fields())
+                || batch
+                    .columns()
+                    .iter()
+                    .zip(result.columns())
+                    .any(|(a, b)| !Arc::ptr_eq(a, b) && a.as_ref() != b.as_ref())
             {
                 return Err("feature transform must preserve row count and native columns".into());
             }
@@ -244,6 +290,9 @@ impl<'a> Table<'a> {
             self.schema = Some(schema.clone());
         }
 
+        // Compare the callback's original schema above, before conversion
+        // could hide a seconds-to-milliseconds change between batches.
+        let batch = parquet_timestamps(batch)?;
         if self.writer.is_none() {
             fs::create_dir_all(&self.path).map_err(error)?;
             let path = self.path.join(format!("part-{:05}.parquet", self.part));
@@ -252,7 +301,8 @@ impl<'a> Table<'a> {
                 .set_compression(Compression::ZSTD(Default::default()))
                 .set_max_row_group_row_count(Some(GROUP_ROWS))
                 .build();
-            self.writer = Some(ArrowWriter::try_new(file, schema, Some(props)).map_err(error)?);
+            self.writer =
+                Some(ArrowWriter::try_new(file, batch.schema(), Some(props)).map_err(error)?);
         }
         let writer = self.writer.as_mut().ok_or("missing Parquet writer")?;
         writer.write(&batch).map_err(error)?;
