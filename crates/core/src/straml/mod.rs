@@ -1,9 +1,13 @@
 //! StraML strategies compile to checked decimal expressions and bounded windows.
 //!
+//! For independent decision clocks, feed [Program::on_clock] exactly one
+//! as-of sample per due boundary. A [Decision] is an intent, never a fill.
+//!
 //! Register a compiled [Strategy] with [crate::BacktestEngine::add_strategy] or
 //! supply validated snapshots to [Strategy::on_quote]. Both paths produce the
 //! core [Request] in instrument units. The host owns risk and order submission.
 
+mod decision;
 mod expression;
 mod integer;
 mod syntax;
@@ -15,6 +19,7 @@ use crate::{
     ConfigError, Decimal, DepthSignals, InstrumentId, MarketOrder, NativeStrategy, Observation,
     Request, Side,
 };
+pub use decision::{Decision, Field, Program, Sample};
 use expression::{Calculation, Compiler, Condition, Number, INPUTS};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -73,6 +78,43 @@ fn price(limit: Decimal) -> Result<Decimal, String> {
         return Err("IOC limit must be positive".into());
     }
     Ok(limit)
+}
+
+fn clear_windows(calculations: &mut [Calculation]) {
+    for calc in calculations {
+        if let Some(window) = &mut calc.window {
+            window.clear();
+        }
+    }
+}
+
+fn calculate(
+    values: &mut [Option<Decimal>],
+    calculations: &mut [Calculation],
+    elapsed: u64,
+    slot: u64,
+    (bid, bid_size): Quote,
+    (ask, ask_size): Quote,
+) -> Result<(), String> {
+    let first = values.len() - calculations.len();
+    // Keep this order in sync with INPUTS. No book or history is copied.
+    let inputs = [
+        bid,
+        ask,
+        Decimal::new(bid_size.into(), 0)?,
+        Decimal::new(ask_size.into(), 0)?,
+        Decimal::new(elapsed.into(), 6)?,
+        Decimal::new(slot.into(), 0)?,
+    ];
+    values[..INPUTS.len()].copy_from_slice(&inputs.map(Some));
+    for (i, calc) in calculations.iter_mut().enumerate() {
+        let sample = calc.input.eval(values)?;
+        values[first + i] = match (&mut calc.window, sample) {
+            (Some(window), Some(value)) => window.push(value)?,
+            _ => sample,
+        };
+    }
+    Ok(())
 }
 
 impl Strategy {
@@ -167,7 +209,7 @@ impl Strategy {
             price(x)?;
         }
         let integer =
-            integer::Plan::compile(&compiler.calculations, &trigger, &lots, limit.as_ref());
+            integer::Plan::compile(&compiler.calculations, 0, &trigger, &lots, limit.as_ref());
         Ok(Self {
             name: decl.name.into(),
             instrument,
@@ -258,11 +300,7 @@ impl Strategy {
                     origin: micros,
                     next: micros.saturating_add(self.frequency),
                 });
-                for calc in &mut self.calculations {
-                    if let Some(window) = &mut calc.window {
-                        window.clear();
-                    }
-                }
+                clear_windows(&mut self.calculations);
                 (0, 0)
             }
         };
@@ -286,23 +324,14 @@ impl Strategy {
         (ask, ask_size): Quote,
     ) -> Result<Option<Request>, String> {
         self.failed = true;
-        // Keep this order in sync with INPUTS. No book or history is copied.
-        let inputs = [
-            bid,
-            ask,
-            Decimal::new(bid_size.into(), 0)?,
-            Decimal::new(ask_size.into(), 0)?,
-            Decimal::new(elapsed.into(), 6)?,
-            Decimal::new(slot.into(), 0)?,
-        ];
-        self.values[..INPUTS.len()].copy_from_slice(&inputs.map(Some));
-        for (i, calc) in self.calculations.iter_mut().enumerate() {
-            let sample = calc.input.eval(&self.values)?;
-            self.values[INPUTS.len() + i] = match (&mut calc.window, sample) {
-                (Some(window), Some(value)) => window.push(value)?,
-                _ => sample,
-            };
-        }
+        calculate(
+            &mut self.values,
+            &mut self.calculations,
+            elapsed,
+            slot,
+            (bid, bid_size),
+            (ask, ask_size),
+        )?;
         let request = self.action()?;
         self.failed = false;
         Ok(request)

@@ -6,7 +6,7 @@ Rust consumers can also use the [incremental L3 and L2, clocks and multi-asset l
 
 [Compose native strategies](docs/blocks.md) from reusable time schedules, exact volume signals, protective price limits and paper execution. The examples cover time-weighted average price (TWAP), an event trigger and a basic depth threshold.
 
-[Compile a StraML strategy](docs/straml.md) in the Rust core and use it with replay or an external quote feed. StraML first appears in the **0.5.0rc1** development candidate. Version 0.4.1 predates StraML. Run `cargo run --locked -p backteste-rs-core --example straml` from this checkout for a parameterized TWAP.
+[Compile a StraML strategy](docs/straml.md) in the Rust core and use it with replay or an external quote feed. StraML first appears in the **0.5.0rc1** development candidate. Version 0.4.1 predates StraML. Candidate **0.5.0rc2** adds standalone declarations and an independent decision clock with explicit no-action and position-target results. Run `cargo run --locked -p backteste-rs-core --example straml` from this checkout for a parameterized TWAP.
 
 The [documentation index](docs/README.md) includes the Rust API, Python and MOEX ISS metadata, and the release checks.
 

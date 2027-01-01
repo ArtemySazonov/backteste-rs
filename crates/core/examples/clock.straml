@@ -1,0 +1,14 @@
+// One synthetic three-second parent. The host chooses the ticker and lot size.
+strategy clock_twap(symbol: ticker, parent: lots = 7, horizon: timedelta = 3s) {
+    description = "Seven lots over three one-second checks";
+    frequency = 1s;
+    var slices = ceil(horizon / frequency);
+    var before = floor(parent * slot / slices);
+    var after = floor(parent * (slot + 1) / slices);
+    var child = after - before;
+
+    fn decide() {
+        if elapsed < horizon && child > 0 { return buy(symbol, child, ask); }
+        return none;
+    }
+}

@@ -8,7 +8,7 @@ The [quick start](../README.md) runs two synthetic sessions. Use the same releas
 | Select and validate historical inputs | [MOEX fields](moex-format.md) and [archive limits](moex-parser.md) |
 | Configure a study or obtain current ISS metadata | [Python guide](python.md) and [type signatures](../backteste_rs.pyi) |
 | Implement a native strategy | [Rust API](rust-api.md) and [building blocks](blocks.md) |
-| Compile a parameterized strategy and emit order intents | [StraML](straml.md) |
+| Compile clocked or quote-driven strategies and interpret decisions | [StraML](straml.md) |
 | Integrate a feed or settlement ledger | [Incremental API](incremental.md) |
 | Interpret paper fills and rejections | [Execution](execution.md) |
 | Fork a history and rematch orders | [Alternative history](alternative-history.md) |

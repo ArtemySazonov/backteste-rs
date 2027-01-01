@@ -22,6 +22,14 @@ const SIGNAL: &str = r#"
     }
 "#;
 
+/// Use the same parent and horizon as the quote workload. The parity
+/// test checks every child to catch an accidental change to the example.
+pub fn clock_source() -> String {
+    include_str!("../../examples/clock.straml")
+        .replace("lots = 7", &format!("lots = {QUOTES}"))
+        .replace("timedelta = 3s", &format!("timedelta = {QUOTES}s"))
+}
+
 pub fn quotes() -> Vec<DepthSignals> {
     (0..QUOTES)
         .map(|i| {

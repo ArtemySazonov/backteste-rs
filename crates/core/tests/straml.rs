@@ -18,6 +18,24 @@ fn benchmark_workloads_emit_expected_orders_and_units() {
 }
 
 #[test]
+fn explicit_clock_requests_one_lot_per_boundary_in_the_benchmark() {
+    use backteste_rs_core::straml::{Decision, Program};
+    let mut p = Program::compile(&workloads::clock_source(), &[]).unwrap();
+    for (slot, quote) in workloads::quotes().into_iter().enumerate() {
+        let expected = Decision::Order {
+            side: Side::Buy,
+            lots: 1,
+            limit: Some(quote.best_ask.unwrap().0),
+        };
+        assert_eq!(
+            p.on_clock(1, slot as u64 * 1_000_000, Some(quote), &[])
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn twap_benchmark_pairs_agree_on_every_order_and_skipped_quote() {
     let instrument = id();
     let quotes = workloads::quotes();

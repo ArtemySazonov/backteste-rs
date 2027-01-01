@@ -1,10 +1,62 @@
 # StraML strategies in Rust
 
-[core::straml](../crates/core/src/straml/mod.rs) compiles one strategy declaration and its named parameters into a stateful `NativeStrategy`. [rust-peg](https://docs.rs/peg/) generates the [parser](../crates/core/src/straml/syntax.rs) at Rust build time. Compilation resolves names, checks argument types and the boolean trigger, folds constant arithmetic, and allocates rolling calculations. Only the compiled expressions run on quotes. The language has no loops, network access or host callbacks.
+[core::straml](../crates/core/src/straml/mod.rs) offers two Rust entry points. Use `Program::on_clock` for a standalone strategy whose host drives time. Use `Strategy::on_quote` for a parameterized quote callback or a `NativeStrategy`. Both use the same [parser](../crates/core/src/straml/syntax.rs), checked decimal expressions and bounded windows. Neither runs user callbacks or provides I/O.
+
+## Standalone decision clock
+
+A boundary is an opportunity to evaluate a condition. A decision can leave the position unchanged. An order intent still needs the host's approval, routing and an execution report. This [runnable schedule](../crates/core/examples/clock.straml) requests 2, 2 and 3 lots on the first three boundaries, then holds.
+
+```text
+// One synthetic three-second parent. The host chooses the ticker and lot size.
+strategy clock_twap(symbol: ticker, parent: lots = 7, horizon: timedelta = 3s) {
+    description = "Seven lots over three one-second checks";
+    frequency = 1s;
+    var slices = ceil(horizon / frequency);
+    var before = floor(parent * slot / slices);
+    var after = floor(parent * (slot + 1) / slices);
+    var child = after - before;
+
+    fn decide() {
+        if elapsed < horizon && child > 0 { return buy(symbol, child, ask); }
+        return none;
+    }
+}
+```
+
+```rust
+use backteste_rs_core::{DepthSignals, straml::{Decision, Field, Program, Sample}};
+
+fn first_check(source: &str, fresh_quote: DepthSignals) -> Result<Decision, String> {
+    let schema = [("ready", Field::Flag)];
+    let mut program = Program::compile(source, &schema).map_err(|e| e.to_string())?;
+    program.on_clock(1, 0, Some(fresh_quote), &[Sample::Flag(true)])
+}
+```
+
+Keep the compiled instance for later checks. Supply an increasing session ID and elapsed microseconds since a fixed session anchor. Slot zero is at the anchor. Every later call must land on a multiple of `frequency_micros()` and be strictly newer. A host should sample the most recent eligible quote as of each boundary, even during a quiet market. Exclude future quotes and incomplete trade pairs. Pass `None` for an expired snapshot, missing depth or unavailable trading session. The host checks age and depth because a `DepthSignals` summary carries neither a timestamp nor a count of supplied levels. Skipping a boundary discards prior samples. Never replay a batch of missed orders at a later price.
+
+One ticker parameter binds to the host instrument. Give every other parameter a constant inline value (`number`, positive `lots` or positive `timedelta`). Optional `description` and `depth`, in that order, precede the required `frequency`. They default to the strategy name and one level. Supply numeric or boolean `var` definitions in dependency order. A program allows 32 parameters, 32 variables, depth 1–100, and up to 16 ordered `if` clauses. Each clause returns exactly once. End `fn decide()` with an explicit unconditional return.
+
+| Result | Meaning |
+| --- | --- |
+| `return none;` | `Hold`. No change, including when a position is open. |
+| `return buy(symbol, 2);` | Request two additional whole lots at market. The same true condition can request more on a later check. |
+| `return sell(symbol, 1, bid);` | Request one lot with a positive IOC price limit. Buy and sell support either form. |
+| `return target(x);` or `return target(x, price);` | A signed desired position in instrument **units**, optionally with an IOC price. The host computes the difference from projected inventory and applies lot, exposure and outstanding-order controls. Zero requests a flat position. |
+| `Warming` | A tested guard or a selected size or price needs history. No lower-priority rule is taken. |
+| `Unavailable` | Invalid top levels or missing required input. All windows reset. |
+
+Supply up to 64 typed host fields in schema order. `requires(name)` includes dependencies of all branches, including named variables. A referenced `Sample::Missing` invalidates the whole observation. A wrong type or a duplicate or off-grid timestamp is a caller error and leaves the boundary unused. On arithmetic failure or an invalid dynamic order, discard the instance.
+
+Both dialects have the numeric primitives described below. The standalone form also accepts `mid` for `midprice`, `ma(n)` or `MA(n)` for `ma(mid, n)`, `sma(x, n)`, `ema(x, n)`, `lag(x, n)`, `min(x, y)`, `max(x, y)`, `abs(x)`, unary minus and boolean negation (`!`). Lag reads exactly `n` checks back. EMA seeds with the first `n` observations' average and uses weight `2 / (n + 1)` from the next observation. Each mean truncates toward zero to 12 decimal places. Every window advances once per valid check, including windows in skipped branches. Conditions short-circuit from left to right. Only the first matching return computes its final size and price.
+
+For example, `if MA(20) > MA(60) { return target(10); } return none;` on a minute clock needs 60 consecutive valid samples. Until then the result is `Warming`. An equal or lower fast mean leaves the position alone. Changing the fallback to `return target(0);` requests an exit instead.
+
+## Quote-driven compatibility API
 
 The strategy checks its clock before reading the best bid and ask from the book. For eligible stateless expressions, the compiler translates whole-lot arithmetic and time comparisons into checked integer operations. If an intermediate value falls outside the supported range, the decimal evaluator retries the same quote before any order is emitted. Rolling windows and fractional calculations use the decimal evaluator directly.
 
-## Run a TWAP
+### Run a TWAP
 
 ```sh
 cargo run --locked -p backteste-rs-core --example straml
@@ -27,7 +79,7 @@ strategy twap(target: ticker, position: lots, horizon: timedelta) {
 
 Subtracting cumulative targets distributes leftover lots and skips zero-sized orders. `position` is the requested parent size. This example schedules submissions, so a gap, rejection or partial fill can leave the parent incomplete. Each new session starts a **new parent**. For a single parent, run this instance for one session.
 
-## Bind the configuration
+### Bind the configuration
 
 ```rust
 use backteste_rs_core::{straml::{Strategy, Value}, BacktestEngine, ConfigError, InstrumentId};
@@ -56,7 +108,7 @@ Supply each declared argument once. Compilation rejects unknown or missing argum
 | `timedelta` | `Value::Timedelta(Duration)` | Positive whole microseconds, expressed in decimal seconds in formulas |
 | `number` | `Value::Number(Decimal)` | Exact signed decimal input, for example a coefficient |
 
-## Clock and signals
+### Quote windows and signals
 
 `frequency` is a positive integer followed by `us`, `ms`, `s`, `m` or `h`, or the name of a `timedelta` parameter. It is also available in expressions as seconds. For a configurable 250 ms step, declare `step: timedelta`, write `frequency = step;` and pass `Value::Timedelta(Duration::from_millis(250))`.
 
@@ -82,7 +134,7 @@ strategy signal(target: ticker, step: timedelta, decay: number) {
 
 Limits are 16 KiB of source, 24 nested parentheses, 128 operator characters per statement, 4,096 samples per window and 65,536 samples across windows.
 
-## Route an order intent
+### Route an order intent
 
 `buy(target, lots)` and `sell(target, lots)` emit a market request. A third argument sets an inclusive IOC price limit. A true trigger can produce at most one [Request](../crates/core/src/strategies.rs). The strategy checks whole positive lots, multiplies by the configured lot size exactly once and validates a positive limit. Checked arithmetic errors stop evaluation. Discard a failed instance.
 

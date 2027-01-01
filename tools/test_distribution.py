@@ -34,6 +34,8 @@ class DistributionTests(unittest.TestCase):
         self.strategy = checkout / "crates/core/examples/twap.straml"
         self.strategy.parent.mkdir(parents=True)
         self.strategy.write_text("strategy twap")
+        self.clock = self.strategy.with_name("clock.straml")
+        self.clock.write_text("strategy clock")
         for name in (*verify_distribution.FILES, "Cargo.lock", "backteste_rs.pyi"):
             (checkout / name).write_text(name)
         with tarfile.open(self.source, "w:gz") as archive:
@@ -85,6 +87,13 @@ class DistributionTests(unittest.TestCase):
         ]:
             with self.subTest(wheel=last), self.assertRaisesRegex(ValueError, "Unexpected"):
                 verify_distribution.check_matrix(self.source, [*wheels[:-1], last])
+
+    def test_clock_program_is_part_of_the_distribution_contract(self):
+        self.clock.write_text("strategy changed")
+        with tarfile.open(self.source) as archive, self.assertRaisesRegex(
+            ValueError, "Different source file: crates/core/examples/clock.straml"
+        ):
+            verify_distribution.check_source(archive)
 
     def test_strategy_source_must_match_the_checkout(self):
         self.strategy.write_text("strategy different")

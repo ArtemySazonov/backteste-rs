@@ -54,6 +54,7 @@ def check_source(archive):
         "crates/*/Cargo.toml",
         "crates/*/**/*.rs",
         "crates/core/examples/twap.straml",
+        "crates/core/examples/clock.straml",
         "tests/test_*.py",
         "examples/*.py",
         "benchmarks/*.py",

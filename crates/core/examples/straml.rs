@@ -1,6 +1,6 @@
 //! Run with cargo run --locked -p backteste-rs-core --example straml.
 use backteste_rs_core::{
-    straml::{Strategy, Value},
+    straml::{Decision, Program, Strategy, Value},
     DepthSignals, InstrumentId, Side,
 };
 use std::time::Duration;
@@ -39,5 +39,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         strategy.name(),
         instrument.0
     );
+    // The host can also run a program on explicit boundaries. It provides
+    // fresh evidence at each boundary, even when prices do not move.
+    let mut clock = Program::compile(include_str!("clock.straml"), &[])?;
+    for (slot, lots) in [2, 2, 3, 0].into_iter().enumerate() {
+        let decision =
+            clock.on_clock(1, slot as u64 * clock.frequency_micros(), Some(quote), &[])?;
+        assert_eq!(
+            decision,
+            if lots == 0 {
+                Decision::Hold
+            } else {
+                Decision::Order {
+                    side: Side::Buy,
+                    lots,
+                    limit: Some("101".parse()?),
+                }
+            }
+        );
+    }
     Ok(())
 }

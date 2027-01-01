@@ -181,6 +181,21 @@ fn strategies(c: &mut Criterion) {
         b.iter(|| straml::Case::Twap.compile(black_box(&id)));
     });
     group.throughput(Throughput::Elements(straml::QUOTES));
+    let clock_source = straml::clock_source();
+    group.bench_function("clock_twap", |b| {
+        b.iter_batched_ref(
+            || backteste_rs_core::straml::Program::compile(&clock_source, &[]).unwrap(),
+            |program| {
+                for (i, &quote) in quotes.iter().enumerate() {
+                    let d = program
+                        .on_clock(1, i as u64 * 1_000_000, Some(quote), &[])
+                        .unwrap();
+                    black_box(d);
+                }
+            },
+            BatchSize::PerIteration,
+        );
+    });
     for (name, case) in straml::CASES {
         group.bench_function(name, |b| {
             b.iter_batched_ref(

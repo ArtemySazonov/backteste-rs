@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "backteste-rs"
-version = "0.5.0rc1"
+version = "0.5.0rc2"
 requires-python = ">=3.9"
 description = "Exact-decimal Rust order-log backtesting engine with Python bindings"
 readme = "README.md"
