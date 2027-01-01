@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("LICENSE", "THIRD_PARTY_NOTICES")
-LICENSE_ID = "LicenseRef-Backteste-rs-Source-Available-1.0"
+LICENSE_ID = "LicenseRef-Backteste-rs-Anti-Claude-1.0"
 
 
 def check_files(metadata, read):

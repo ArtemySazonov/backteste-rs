@@ -1,8 +1,10 @@
 # Upgrading backteste-rs
 
-## Unreleased
+## 0.5.0.rc1 development candidate
 
-The Rust [StraML module](straml.md) is opt-in. Bind parameters with `straml::Strategy::compile` and pass the result to `add_strategy` or call `on_quote` directly. Existing strategy factories and Python bindings are unchanged. Vendored builds need the updated core and its `peg` dependency.
+This is the first candidate with the opt-in Rust [StraML module](straml.md). Version 0.4.1 has no StraML compiler. Bind parameters with `straml::Strategy::compile` and pass the result to `add_strategy` or call `on_quote` directly. Existing strategy factories and Python bindings are unchanged. Vendored builds need the updated core and its `peg` dependency.
+
+Use `0.5.0-rc.1` for Cargo and `0.5.0rc1` for Python. The [release guide](release.md) explains how these correspond to the same candidate.
 
 ## Changes in 0.4.1
 
@@ -20,7 +22,7 @@ The Rust helpers `date_from_ymd` and `parse_session_date` return a `time::Date`.
 
 ## Combining the streaming and development APIs
 
-The four crates and the Python distribution use version 0.4.1. Python builds use the locked PyO3 0.29 release. Use `backteste_rs.__version__` to check the installed extension. Older 0.1.0 wheels lack `FeatureConfig`, `calculate_features`, `OrderCommand` and `AlternativeHistory`.
+Keep the four crates and the Python distribution on the same release. Python builds use the locked PyO3 0.29 release. Use `backteste_rs.__version__` to check the installed extension. Older 0.1.0 wheels lack `FeatureConfig`, `calculate_features`, `OrderCommand` and `AlternativeHistory`.
 
 The optional [current ISS metadata](python.md#current-moex-iss-metadata) must be passed by keyword as `iss_metadata=[snapshot]`. The positional argument after `completed_trade_pair_limit` remains `max_live_orders`. The current metadata cannot change historical order sizes or prices.
 

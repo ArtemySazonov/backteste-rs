@@ -19,8 +19,8 @@ def test_workspace_versions_match_the_wheel_and_locked_crates():
     def read(path):
         return tomllib.loads((root / path).read_text(encoding="utf-8"))
 
-    version = bt.__version__
-    assert read("pyproject.toml")["project"]["version"] == version
+    assert read("pyproject.toml")["project"]["version"] == bt.__version__
+    version = bt.__version__.replace("rc", "-rc.")
     locked = read("Cargo.lock")["package"]
     quant = {p["name"]: p["version"] for p in locked if p["name"].startswith("backteste-rs-")}
     expected = {}

@@ -6,19 +6,19 @@ Rust consumers can also use the [incremental L3 and L2, clocks and multi-asset l
 
 [Compose native strategies](docs/blocks.md) from reusable time schedules, exact volume signals, protective price limits and paper execution. The examples cover time-weighted average price (TWAP), an event trigger and a basic depth threshold.
 
-[Compile a StraML strategy](docs/straml.md) in the Rust core and use it with replay or an external quote feed. Run `cargo run --locked -p backteste-rs-core --example straml` for a parameterized TWAP.
+[Compile a StraML strategy](docs/straml.md) in the Rust core and use it with replay or an external quote feed. StraML first appears in the **0.5.0.rc1** development candidate. Version 0.4.1 predates StraML. Run `cargo run --locked -p backteste-rs-core --example straml` from this checkout for a parameterized TWAP.
 
 The [documentation index](docs/README.md) includes the Rust API, Python and MOEX ISS metadata, and the release checks.
 
 ## License and attribution
 
-**[backteste-rs by Artemy Sazonov](https://github.com/ArtemySazonov/backteste-rs)** is distributed under the [backteste-rs Source Available License 1.0](LICENSE). It permits commercial and personal use, modification and redistribution with attribution. It prohibits using Anthropic products, including Claude, renamed versions and integrations, to access or work on the repository or its covered material. This is a custom source-available license. It does not meet the Open Source Definition.
+**[backteste-rs by Artemy Sazonov](https://github.com/ArtemySazonov/backteste-rs)** is distributed under the [backteste-rs Anti-Claude License 1.0](LICENSE). It permits commercial and personal use, modification and redistribution with attribution. It prohibits using Anthropic products, including Claude, renamed versions and integrations, to access or work on the repository or its covered material. This is a custom source-available license. It does not meet the Open Source Definition.
 
 Keep the license and original credit with source and binary distributions. Mark your changes. See [third-party notices](THIRD_PARTY_NOTICES) for dependency terms. Supply your own authorized market data.
 
 ## Install a release
 
-Download the [GitHub Packages source artifact](https://github.com/ArtemySazonov/backteste-rs/pkgs/container/backteste-rs). Follow the [digest-pinned Rust and Python installation](docs/release.md). Each stable tag `vMAJOR.MINOR.PATCH` identifies one source archive, all four crates and the Python distribution. The matching [release](https://github.com/ArtemySazonov/backteste-rs/releases) records the manifest digest and a tested Linux wheel.
+Download the [GitHub Packages source artifact](https://github.com/ArtemySazonov/backteste-rs/pkgs/container/backteste-rs). Follow the [digest-pinned Rust and Python installation](docs/release.md). Stable releases from `master` use `vMAJOR.MINOR.PATCH`. Candidates from `dev` use [feature counts](CONTRIBUTING.md#release-policy) and carry an `.rcN` suffix. The matching [release](https://github.com/ArtemySazonov/backteste-rs/releases) records the manifest digest and a tested Linux wheel.
 
 ## Get started from a checkout
 

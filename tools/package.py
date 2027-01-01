@@ -16,7 +16,15 @@ REPO = "https://github.com/ArtemySazonov/backteste-rs"
 REGISTRY = "ghcr.io/artemysazonov/backteste-rs"
 ARTIFACT = "application/vnd.backteste-rs.source.v1"
 LAYER = ARTIFACT + "+gzip"
-VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+NUMBER = r"(?:0|[1-9][0-9]*)"
+BASE = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+VERSION = re.compile(rf"({BASE})(?:\.rc({NUMBER}))?")
+MASTER = "refs/remotes/origin/master"
+DEV = "refs/remotes/origin/dev"
+FEATURE_MERGE = re.compile(
+    r"Merge pull request #\d+ from [^/\s]+/feature/(\S+)"
+    r"|Merge branch 'feature/([^']+)'(?: into dev)?"
+)
 
 
 def git(*args):
@@ -24,25 +32,74 @@ def git(*args):
 
 
 def version():
+    # PEP 440 normalizes 0.5.0.rc1 to 0.5.0rc1 in distribution filenames.
     value = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
-    if not VERSION.fullmatch(value):
-        raise ValueError("Expected stable MAJOR.MINOR.PATCH")
-    return value
+    if not re.fullmatch(rf"{BASE}(?:rc{NUMBER})?", value):
+        raise ValueError("Expected a stable or normalized Python RC version")
+    return value.replace("rc", ".rc")
+
+
+def features():
+    """Return distinct integrations on the candidate's first-parent history."""
+    if git("rev-parse", "--is-shallow-repository") == "true":
+        raise ValueError("Fetch full history before calculating a release candidate")
+    sync = git("merge-base", MASTER, "HEAD")
+    # A sync can bring master in as a second parent. Only take descendants
+    # of that sync point, excluding the inner history of merged branches.
+    history = git(
+        "log",
+        "--first-parent",
+        "--ancestry-path",
+        f"{sync}..HEAD",
+        "--format=%P%x00%s%x00%(trailers:key=Feature,valueonly,separator=%x1f)",
+    )
+    names = set()
+    for line in history.splitlines():
+        parents, subject, trailers = line.split("\0")
+        if trailers:
+            for name in trailers.split("\x1f"):
+                name = name.strip().removeprefix("feature/")
+                if not name or any(c.isspace() for c in name):
+                    raise ValueError(f"Expected a feature identifier in {subject}")
+                names.add(name)
+        elif len(parents.split()) > 1 and (merge := FEATURE_MERGE.fullmatch(subject)):
+            names.add(merge[1] or merge[2])
+    return names
+
+
+def candidate(base):
+    if not re.fullmatch(BASE, base):
+        raise ValueError("Expected MAJOR.MINOR.PATCH")
+    return f"{base}.rc{len(features())}"
+
+
+def version_key(match):
+    base, rc = match.groups()
+    # A final release follows all candidates of the same numeric version.
+    return (*map(int, base.split(".")), rc is None, int(rc or 0))
 
 
 def check_release(tag, expected):
-    if tag != "v" + expected:
+    parsed = VERSION.fullmatch(expected)
+    if not parsed or tag != "v" + expected:
         raise ValueError("Tag must match the package version")
     ref = "refs/tags/" + tag
-    if git("cat-file", "-t", ref) != "tag" or git("rev-parse", ref + "^{}") != git(
-        "rev-parse", "HEAD"
-    ):
+    head = git("rev-parse", "HEAD")
+    if git("cat-file", "-t", ref) != "tag" or git("rev-parse", ref + "^{}") != head:
         raise ValueError("Expected an annotated tag on this commit")
-    git("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/dev")
+    base, rc = parsed.groups()
+    branch = MASTER if rc is None else DEV
+    if head not in git("rev-list", "--first-parent", branch).splitlines():
+        raise ValueError(f"Release commit must be on the first-parent history of {branch}")
+    if rc is not None:
+        if git("merge-base", MASTER, "HEAD") == head:
+            raise ValueError("Release candidate is already on master")
+        required = candidate(base)
+        if expected != required:
+            raise ValueError(f"Feature count requires v{required}")
     for previous in git("tag", "--list", "v*").splitlines():
-        if VERSION.fullmatch(previous[1:]) and tuple(
-            map(int, previous[1:].split("."))
-        ) > tuple(map(int, expected.split("."))):
+        prior = VERSION.fullmatch(previous[1:])
+        if prior and version_key(prior) > version_key(parsed):
             raise ValueError(f"A newer release exists at {previous}")
 
 
@@ -96,7 +153,8 @@ def build(dist, layout, tag=None):
     if tag:
         check_release(tag, release)
     verify_distribution.main(dist)
-    archive = dist / f"backteste_rs-{release}.tar.gz"
+    python_version = release.replace(".rc", "rc")
+    archive = dist / f"backteste_rs-{python_version}.tar.gz"
     revision = git("rev-parse", "HEAD")
     local = f"{layout.resolve()}:{release}"
     with tempfile.TemporaryDirectory() as work:
@@ -137,8 +195,20 @@ def build(dist, layout, tag=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dist", type=Path)
-    parser.add_argument("layout", type=Path)
+    parser.add_argument("dist", type=Path, nargs="?")
+    parser.add_argument("layout", type=Path, nargs="?")
+    parser.add_argument(
+        "--candidate",
+        metavar="MAJOR.MINOR.PATCH",
+        help="print the expected dev tag for HEAD without publishing",
+    )
     parser.add_argument("--publish-tag")
     args = parser.parse_args()
-    build(args.dist, args.layout, args.publish_tag)
+    if args.candidate is not None:
+        if args.dist or args.layout or args.publish_tag:
+            parser.error("--candidate takes only the base version")
+        print("v" + candidate(args.candidate))
+    elif args.dist and args.layout:
+        build(args.dist, args.layout, args.publish_tag)
+    else:
+        parser.error("provide both dist and layout")

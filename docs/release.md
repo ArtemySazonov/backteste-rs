@@ -4,6 +4,8 @@ GitHub Packages carries one portable OCI artifact at `ghcr.io/artemysazonov/back
 
 Use ORAS 1.5, stable Rust, Python and an empty destination directory. Find the immutable package digest and archive SHA-256 in `package.txt` on the [corresponding release](https://github.com/ArtemySazonov/backteste-rs/releases). Set `DIGEST` and `ARCHIVE_SHA256` to those 64 hexadecimal characters, excluding the `sha256:` prefixes. For a restricted package, first sign in with `oras login ghcr.io` using read-only package access.
 
+The examples below use the historical stable release 0.4.1, which predates StraML. For StraML, use the 0.5.0.rc1 checkout or a published package that includes the compiler. Candidate archive names use the Python spelling, for example `backteste_rs-0.5.0rc1.tar.gz`.
+
 ```sh
 set -eu
 version=0.4.1
@@ -27,12 +29,18 @@ backteste-rs-core = { version = "=0.4.1", path = "engine/backteste_rs-0.4.1/crat
 
 ## Publish with Semantic Versioning
 
-Before 1.0, bump the minor for new interfaces and breaking changes. Reserve patches for compatible fixes. From 1.0, bump the major for incompatible changes, minor for compatible additions and patch for fixes. Release only stable `vMAJOR.MINOR.PATCH` tags. Bump all crate versions, exact internal requirements, the lockfile and `pyproject.toml` together. Document any migration.
+Before 1.0, bump the minor for new interfaces and breaking changes. Reserve patches for compatible fixes. From 1.0, bump the major for incompatible changes, minor for compatible additions and patch for fixes. The first StraML candidate targets 0.5.0.
 
-1. Push the reviewed commit to `dev` and check CI. Check the source and artifact names for private material.
-2. On that exact commit, create an annotated tag, for example `git tag -a v0.4.1 -m "backteste-rs 0.4.1"`. Push just that tag with `git push origin refs/tags/v0.4.1`.
-3. CI checks the version, tag, branch lineage, tests, audit and verified wheel. It publishes the tested source package, reads it back through its version tag and compares the bytes. A different manifest under the same tag stops the job. Inspect the package digest and downloaded release assets before updating a client.
-4. A newly created GitHub package can be private even for a public repository. Grant consuming repositories **Read** in **Manage Actions access**, or explicitly select public package visibility if appropriate. Both operations are independent of Git visibility.
+| Branch | Annotated Git tag | OCI version | Cargo version | Python version |
+| --- | --- | --- | --- | --- |
+| `dev` example | `v0.5.0.rc1` | `0.5.0.rc1` | `0.5.0-rc.1` | `0.5.0rc1` |
+| `master` example | `v0.5.0` | `0.5.0` | `0.5.0` | `0.5.0` |
+
+1. Coordinate publication in the tracking issue. Fetch both branches and tags with full history. On `dev`, run `python tools/package.py --candidate 0.5.0` with the intended base version. The [feature count](../CONTRIBUTING.md#release-policy) determines the suffix. This command only prints the expected tag.
+2. Update the four Cargo versions, exact internal requirements, lockfile and `pyproject.toml` together. Document the migration. For a stable release, remove the candidate suffix and ensure the reviewed stable commit is on the first-parent history of `master`.
+3. Check CI, review the distribution and verify the tag is unused. On the reviewed commit, create an annotated tag with `git tag -a "$tag" -m "backteste-rs $tag"` and push only that tag with `git push origin "refs/tags/$tag"`. Set `tag` to the exact Git tag from the selected branch.
+4. CI checks the version, tag, branch history, feature count for candidates, tests, audit and wheel. It publishes the tested source package, reads it back and compares the bytes. GitHub marks candidates as prereleases and leaves the latest stable release in place. Inspect the digest and downloaded assets before updating a client.
+5. A newly created GitHub package can be private even for a public repository. Grant consuming repositories **Read** in **Manage Actions access**, or explicitly select public package visibility if appropriate. Both operations are independent of Git visibility.
 
 Keep prior tags and digests for rollback. Never repoint a released version. A failed transfer can be retried on the same tag and artifact. A content change requires a new release.
 

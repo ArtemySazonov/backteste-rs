@@ -15,16 +15,16 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(work.cleanup)
         root = Path(work.name)
         self.enterContext(patch.object(package, "ROOT", root))
-        package.git("init", "-q")
+        package.git("init", "-q", "-b", "dev")
         package.git("config", "user.name", "test")
         package.git("config", "user.email", "test@example.invalid")
         package.git("commit", "-q", "--allow-empty", "-m", "release")
-        self.branch = "refs/remotes/origin/dev"
-        package.git("update-ref", self.branch, "HEAD")
+        for branch in ("dev", "master"):
+            package.git("update-ref", "refs/remotes/origin/" + branch, "HEAD")
         package.git("tag", "-a", "v0.10.0", "-m", "release")
 
-    def test_only_stable_versions(self):
-        for value in ("0.10.0", "1.0.0", "99.10.23"):
+    def test_stable_and_candidate_tags(self):
+        for value in ("0.10.0", "1.0.0", "99.10.23", "0.11.0.rc0", "0.11.0.rc12"):
             self.assertRegex(value, "^" + package.VERSION.pattern + "$")
         for value in (
             "dev",
@@ -34,18 +34,24 @@ class ReleaseTests(unittest.TestCase):
             "00.1.1",
             "v1.0.0",
             "1.0.1-rc.2",
+            "1.0.1rc2",
+            "1.0.1.rc02",
+            "1.0.1.rc",
             "1.1.0+build",
         ):
             self.assertIsNone(package.VERSION.fullmatch(value))
 
     def test_previous_release_and_out_of_order_tags_compare_numerically(self):
+        order = ["0.9.9", "0.10.0.rc2", "0.10.0.rc10", "0.10.0"]
+        keys = [package.version_key(package.VERSION.fullmatch(v)) for v in order]
+        self.assertEqual(keys, sorted(keys))
         package.git("tag", "v0.9.9")
         package.check_release("v0.10.0", "0.10.0")
         package.git("tag", "v0.11.0")
         with self.assertRaisesRegex(ValueError, "newer"):
             package.check_release("v0.10.0", "0.10.0")
 
-    def test_tag_must_match_version_head_and_development_line(self):
+    def test_stable_tag_must_match_version_head_and_master(self):
         with self.assertRaisesRegex(ValueError, "match"):
             package.check_release("v0.10.0", "0.10.1")
         package.git("tag", "v0.10.1")
@@ -55,8 +61,74 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "annotated"):
             package.check_release("v0.10.0", "0.10.0")
         package.git("tag", "-a", "v0.11.0", "-m", "unmerged")
-        with self.assertRaises(subprocess.CalledProcessError):
+        package.git("update-ref", package.DEV, "HEAD")
+        with self.assertRaisesRegex(ValueError, "origin/master"):
             package.check_release("v0.11.0", "0.11.0")
+
+    def integrate(self, branch, subject):
+        package.git("switch", "-q", "-C", branch)
+        package.git("commit", "-q", "--allow-empty", "-m", "work", "-m", "Feature: nested")
+        package.git("switch", "-q", "dev")
+        package.git("merge", "-q", "--no-ff", branch, "-m", subject)
+        package.git("update-ref", package.DEV, "HEAD")
+
+    def test_count_features_once_and_reset_after_promotion(self):
+        self.integrate("feature/straml", "Merge pull request #2 from owner/feature/straml")
+        self.integrate("feature/straml", "Merge branch 'feature/straml' into dev")
+        self.integrate("fix/errors", "Merge pull request #9 from owner/fix/errors")
+        package.git(
+            "commit", "-q", "--allow-empty", "-m", "squash", "-m",
+            "Feature: feature/straml\nFeature: fees",
+        )
+        self.assertEqual(package.features(), {"straml", "fees"})
+        self.assertEqual(package.candidate("0.11.0"), "0.11.0.rc2")
+        package.git("update-ref", package.MASTER, "HEAD")
+        package.git("commit", "-q", "--allow-empty", "-m", "docs")
+        self.assertEqual(package.candidate("0.12.0"), "0.12.0.rc0")
+
+    def test_sync_from_master_starts_a_new_count(self):
+        package.git("branch", "master")
+        self.integrate("feature/old", "Merge branch 'feature/old' into dev")
+        package.git("switch", "-q", "master")
+        package.git("commit", "-q", "--allow-empty", "-m", "upstream")
+        package.git("update-ref", package.MASTER, "HEAD")
+        package.git("switch", "-q", "dev")
+        package.git("merge", "-q", "master", "-m", "Sync master")
+        self.integrate("feature/new", "Merge branch 'feature/new' into dev")
+        self.assertEqual(package.features(), {"new"})
+
+    def test_rc_checks_dev_lineage_feature_count_and_numeric_order(self):
+        self.integrate("feature/straml", "Merge pull request #2 from owner/feature/straml")
+        package.git("tag", "-a", "v0.11.0.rc1", "-m", "first")
+        package.check_release("v0.11.0.rc1", "0.11.0.rc1")
+        package.git("tag", "-a", "v0.11.0.rc10", "-m", "wrong count")
+        with self.assertRaisesRegex(ValueError, "requires v0.11.0.rc1"):
+            package.check_release("v0.11.0.rc10", "0.11.0.rc10")
+        with self.assertRaisesRegex(ValueError, "newer"):
+            package.check_release("v0.11.0.rc1", "0.11.0.rc1")
+        package.git("switch", "-q", "feature/straml")
+        package.git("tag", "-a", "v0.12.0.rc1", "-m", "side branch")
+        with self.assertRaisesRegex(ValueError, "origin/dev"):
+            package.check_release("v0.12.0.rc1", "0.12.0.rc1")
+
+    def test_candidate_cannot_be_cut_after_promotion_to_master(self):
+        self.integrate("feature/straml", "Merge branch 'feature/straml'")
+        package.git("update-ref", package.MASTER, "HEAD")
+        package.git("tag", "-a", "v0.11.0.rc1", "-m", "already promoted")
+        with self.assertRaisesRegex(ValueError, "already on master"):
+            package.check_release("v0.11.0.rc1", "0.11.0.rc1")
+
+    def test_python_package_uses_the_same_candidate_number(self):
+        project = package.ROOT / "pyproject.toml"
+        for value, expected in (("0.11.0rc12", "0.11.0.rc12"), ("0.11.0", "0.11.0")):
+            project.write_text(f'[project]\nversion = "{value}"\n')
+            self.assertEqual(package.version(), expected)
+
+    def test_candidate_cannot_replace_the_final_release(self):
+        self.integrate("feature/straml", "Merge branch 'feature/straml'")
+        package.git("tag", "-a", "v0.10.0.rc1", "-m", "late")
+        with self.assertRaisesRegex(ValueError, "newer"):
+            package.check_release("v0.10.0.rc1", "0.10.0.rc1")
 
     def test_never_replace_an_existing_package_or_ignore_registry_failure(self):
         for code, output, error, expected in (

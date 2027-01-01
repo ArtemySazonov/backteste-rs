@@ -311,7 +311,9 @@ impl BacktestEnginePy {
 
 #[pymodule]
 fn backteste_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    // PEP 440 spells a Cargo release candidate X.Y.Z-rc.N as X.Y.ZrcN.
+    let version = env!("CARGO_PKG_VERSION").replace("-rc.", "rc");
+    module.add("__version__", version)?;
     module.add_class::<iss::IssInstrumentMetadataPy>()?;
     module.add_class::<history::HistoryPy>()?;
     module.add_class::<history::CommandPy>()?;

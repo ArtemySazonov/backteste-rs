@@ -4,12 +4,12 @@ build-backend = "maturin"
 
 [project]
 name = "backteste-rs"
-version = "0.4.1"
+version = "0.5.0rc1"
 requires-python = ">=3.9"
 description = "Exact-decimal Rust order-log backtesting engine with Python bindings"
 readme = "README.md"
 authors = [{ name = "Artemy Sazonov" }]
-license = "LicenseRef-Backteste-rs-Source-Available-1.0"
+license = "LicenseRef-Backteste-rs-Anti-Claude-1.0"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 
 [project.urls]
