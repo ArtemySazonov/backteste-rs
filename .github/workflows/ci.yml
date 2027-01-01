@@ -94,6 +94,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          # A checkout by tag can replace an annotated ref with its peeled commit.
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -125,6 +127,13 @@ jobs:
         run: |
           python tools/package.py dist "$RUNNER_TEMP/source" --publish-tag "$GITHUB_REF_NAME" | tee "$RUNNER_TEMP/package.log"
           tail -3 "$RUNNER_TEMP/package.log" | tee dist/package.txt >> "$GITHUB_STEP_SUMMARY"
+          # The offline copy must come from the registry, after publication.
+          version="${GITHUB_REF_NAME#v}"
+          package=$(awk '$1 == "Package" { print $2 }' dist/package.txt)
+          oras cp --to-oci-layout "$package" "$RUNNER_TEMP/verified:$version"
+          tar -cf dist/backteste-rs.oci.tar -C "$RUNNER_TEMP/verified" index.json oci-layout blobs
+          oras pull --oci-layout "dist/backteste-rs.oci.tar:$version" -o "$RUNNER_TEMP/installed"
+          cmp "$RUNNER_TEMP/installed/backteste_rs-$version.tar.gz" "dist/backteste_rs-$version.tar.gz"
       - name: Attach the tested wheel, source and package identity to the tag
         env:
           GH_TOKEN: ${{ github.token }}

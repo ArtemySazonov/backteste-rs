@@ -6,7 +6,7 @@ Use ORAS 1.5, stable Rust, Python and an empty destination directory. Find the i
 
 ```sh
 set -eu
-version=0.4.0
+version=0.4.1
 oras pull "ghcr.io/artemysazonov/backteste-rs@sha256:${DIGEST:?}" -o engine
 archive="engine/backteste_rs-$version.tar.gz"
 echo "${ARCHIVE_SHA256:?}  $archive" | sha256sum --check
@@ -16,11 +16,13 @@ python -m pip install "$archive"
 python -I -c 'import backteste_rs as bt; print(bt.__version__)'
 ```
 
+For a disconnected build, download `backteste-rs.oci.tar` from the same GitHub release. CI copies this layout back from GHCR after publication. Replace the pull command with `oras pull --oci-layout "backteste-rs.oci.tar@sha256:${DIGEST:?}" -o engine`. Verify the archive hash before use.
+
 For Rust, keep the extracted workspace outside your own workspace members. Pin each native library you use. A client with the `engine` directory next to its manifest can declare the dependency as follows.
 
 ```toml
 [dependencies]
-backteste-rs-core = { version = "=0.4.0", path = "engine/backteste_rs-0.4.0/crates/core" }
+backteste-rs-core = { version = "=0.4.1", path = "engine/backteste_rs-0.4.1/crates/core" }
 ```
 
 ## Publish with Semantic Versioning
@@ -28,7 +30,7 @@ backteste-rs-core = { version = "=0.4.0", path = "engine/backteste_rs-0.4.0/crat
 Before 1.0, bump the minor for new interfaces and breaking changes. Reserve patches for compatible fixes. From 1.0, bump the major for incompatible changes, minor for compatible additions and patch for fixes. Release only stable `vMAJOR.MINOR.PATCH` tags. Bump all crate versions, exact internal requirements, the lockfile and `pyproject.toml` together. Document any migration.
 
 1. Push the reviewed commit to `dev/backteste-rs` and check CI. Check the source and artifact names for private material.
-2. On that exact commit, create an annotated tag, for example `git tag -a v0.4.0 -m "backteste-rs 0.4.0"`. Push just that tag with `git push origin refs/tags/v0.4.0`.
+2. On that exact commit, create an annotated tag, for example `git tag -a v0.4.1 -m "backteste-rs 0.4.1"`. Push just that tag with `git push origin refs/tags/v0.4.1`.
 3. CI checks the version, tag, branch lineage, tests, audit and verified wheel. It publishes the tested source package, reads it back through its version tag and compares the bytes. A different manifest under the same tag stops the job. Inspect the package digest and downloaded release assets before updating a client.
 4. A newly created GitHub package can be private even for a public repository. Grant consuming repositories **Read** in **Manage Actions access**, or explicitly select public package visibility if appropriate. Both operations are independent of Git visibility.
 

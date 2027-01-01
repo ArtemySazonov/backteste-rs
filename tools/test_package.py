@@ -71,7 +71,11 @@ class ReleaseTests(unittest.TestCase):
                 run.assert_called_once()
 
     def test_verified_retry_and_first_publication(self):
-        for code, error, calls in ((0, b"", 1), (1, b"manifest unknown: not found", 2)):
+        for code, error, calls in (
+            (0, b"", 1),
+            (1, b"manifest unknown", 2),
+            (1, b"404 not found", 2),
+        ):
             with patch.object(subprocess, "run") as run:
                 run.return_value = subprocess.CompletedProcess(
                     [], code, b"manifest", error

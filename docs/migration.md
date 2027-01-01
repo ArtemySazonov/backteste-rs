@@ -1,4 +1,6 @@
-# Upgrading to 0.4.0
+# Upgrading to 0.4.1
+
+The first packaged release is 0.4.1. The 0.4.0 tag was kept for provenance after CI detected a checkout that lost the tag annotation. No engine behaviour changed between these two tags.
 
 ## Changes in 0.4.0
 
@@ -12,7 +14,7 @@ The Rust helpers `date_from_ymd` and `parse_session_date` return a `time::Date`.
 
 ## Combining the streaming and development APIs
 
-The four crates and the Python distribution use version 0.4.0. Python builds use the locked PyO3 0.29 release. Use `backteste_rs.__version__` to check the installed extension. Older 0.1.0 wheels lack `FeatureConfig`, `calculate_features`, `OrderCommand` and `AlternativeHistory`.
+The four crates and the Python distribution use version 0.4.1. Python builds use the locked PyO3 0.29 release. Use `backteste_rs.__version__` to check the installed extension. Older 0.1.0 wheels lack `FeatureConfig`, `calculate_features`, `OrderCommand` and `AlternativeHistory`.
 
 The optional [current ISS metadata](python.md#current-moex-iss-metadata) must be passed by keyword as `iss_metadata=[snapshot]`. The positional argument after `completed_trade_pair_limit` remains `max_live_orders`. The current metadata cannot change historical order sizes or prices.
 

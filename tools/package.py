@@ -79,10 +79,14 @@ def publish(layout, release, manifest):
                 "Version already points to different contents. Bump the version."
             )
         return
-    if (
-        b"not found" not in existing.stderr.lower()
-        and b"manifest_unknown" not in existing.stderr.lower()
-    ):
+    absent = (
+        b"not found",
+        b"manifest_unknown",
+        b"manifest unknown",
+        b"name unknown",
+        b"404 page",
+    )
+    if not any(reason in existing.stderr.lower() for reason in absent):
         raise RuntimeError("Could not establish whether the release already exists")
     subprocess.run(["oras", "cp", "--from-oci-layout", layout, target], check=True)
 
