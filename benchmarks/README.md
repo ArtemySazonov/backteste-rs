@@ -63,7 +63,7 @@ Divide the difference in batch times by 1,024 for the extra time per input quote
 Build and install the release wheel in a virtual environment on Linux or macOS.
 
 ```sh
-python -m pip install 'maturin>=1.9.4,<2' pyarrow numpy
+python -m pip install 'maturin>=1.12,<2' pyarrow numpy
 maturin develop --release --locked
 python benchmarks/feature_pipeline.py --rows 1000000 --batch-size 65536
 python benchmarks/feature_pipeline.py --rows 1000000 --batch-size 1024

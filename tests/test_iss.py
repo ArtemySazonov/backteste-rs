@@ -75,6 +75,35 @@ def test_board_metadata_is_exact_read_only_and_never_resizes_historical_orders(
     request.assert_called_once_with(URL, timeout=10)
 
 
+@pytest.mark.parametrize("cash, failure", [("1", "InsufficientCash"), ("1000", "TradePriceOutsideLimit")])
+def test_current_metadata_does_not_override_strict_replay_policies(
+    tmp_path, monkeypatch, cash, failure
+):
+    _, request = response(monkeypatch, {"securities": {"columns": FIELDS, "data": [ROW]}})
+    config = bt.BacktestConfig(
+        [("SBER", 2, 0)],
+        cash,
+        observation="each_record",
+        strategies=[bt.Strategy("once_after_events", 1, "SBER", "buy", 1)],
+        iss_metadata=[fetch()],
+        fail_on_rejection=True,
+        reject_trade_price_anomalies=True,
+    )
+    source = tmp_path / "OrderLog20200218.csv"
+    source.write_text(
+        "NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,PRICE,VOLUME,TRADENO,TRADEPRICE\n"
+        "1,SBER,S,100000000,1,1,100,1,,\n"
+        "2,SBER,B,100000001,2,1,100,1,,\n"
+        "3,SBER,S,100000002,1,2,100,1,7,101\n"
+        "4,SBER,B,100000002,2,2,100,1,7,101\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match=failure):
+        bt.BacktestEngine(config).run_archives([source], tmp_path / "result")
+    assert list(tmp_path.iterdir()) == [source]
+    request.assert_called_once_with(URL, timeout=10)
+
+
 @pytest.mark.parametrize(
     "segments",
     [

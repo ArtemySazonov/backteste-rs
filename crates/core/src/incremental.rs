@@ -48,11 +48,35 @@ impl IncrementalReplay {
         })
     }
 
-    pub fn apply(&mut self, event: &OrderEvent) -> Result<Boundary, String> {
+    fn begin(&mut self) -> Result<(), String> {
         if self.failed {
             return Err("incremental replay unavailable".into());
         }
         self.failed = true;
+        Ok(())
+    }
+
+    /// Apply a row for a configured instrument. Unknown instruments are errors.
+    pub fn apply(&mut self, event: &OrderEvent) -> Result<Boundary, String> {
+        self.begin()?;
+        self.apply_row(event)
+    }
+
+    /// Feed every physical row, including those outside the configured universe.
+    /// Unselected rows advance only the sequence and timestamp checks and return
+    /// `None`. They cannot create observations or release pending trade pairs.
+    /// Sequences must be positive and strictly increasing, with gaps allowed.
+    /// Any error poisons the feed. Use `reset_day` at a clean session boundary.
+    pub fn apply_selected(&mut self, event: &OrderEvent) -> Result<Option<Boundary>, String> {
+        self.begin()?;
+        if self.replay.skip_unselected(event)? {
+            self.failed = false;
+            return Ok(None);
+        }
+        self.apply_row(event).map(Some)
+    }
+
+    fn apply_row(&mut self, event: &OrderEvent) -> Result<Boundary, String> {
         let completed_trade = self
             .replay
             .apply(event, &self.config, self.max_live_orders)
@@ -68,6 +92,11 @@ impl IncrementalReplay {
         })
     }
 
+    /// Number of completed pairs outside positive order bounds this day.
+    pub fn trade_price_anomalies(&self) -> u64 {
+        self.replay.trade_price_anomalies
+    }
+
     pub fn book(&self, id: &InstrumentId) -> Option<&Book> {
         if self.failed || !self.replay.ready() {
             return None;
@@ -76,10 +105,7 @@ impl IncrementalReplay {
     }
 
     pub fn finish(&mut self) -> Result<(), String> {
-        if self.failed {
-            return Err("incremental replay unavailable".into());
-        }
-        self.failed = true;
+        self.begin()?;
         self.replay.check_pairs("end of session")?;
         self.failed = false;
         Ok(())
@@ -98,7 +124,8 @@ impl IncrementalReplay {
 pub struct L2Book {
     bids: BTreeMap<Decimal, u64>,
     asks: BTreeMap<Decimal, u64>,
-    sequence: Option<u64>,
+    last_applied: Option<u64>,
+    missed_through: Option<u64>,
     max_levels: usize,
 }
 
@@ -107,7 +134,8 @@ impl Default for L2Book {
         Self {
             bids: BTreeMap::new(),
             asks: BTreeMap::new(),
-            sequence: None,
+            last_applied: None,
+            missed_through: None,
             max_levels: 100_000,
         }
     }
@@ -125,16 +153,29 @@ impl L2Book {
     }
 
     pub fn sequence(&self) -> Option<u64> {
-        self.sequence
+        self.last_applied.filter(|_| self.missed_through.is_none())
     }
 
-    /// Call on disconnect, resubscription or any detected upstream loss.
+    /// Clear depth and sequence history on disconnect, resubscription or
+    /// upstream loss. The next snapshot may start a new sequence.
     pub fn invalidate(&mut self) {
+        self.clear_depth();
+        self.last_applied = None;
+        self.missed_through = None;
+    }
+
+    fn clear_depth(&mut self) {
         self.bids.clear();
         self.asks.clear();
-        self.sequence = None;
     }
 
+    // Retain the sequence bound when a packet error invalidates liquidity.
+    fn reject_packet(&mut self, seq: u64) {
+        self.clear_depth();
+        self.missed_through = Some(self.missed_through.map_or(seq, |last| last.max(seq)));
+    }
+
+    /// A snapshot must advance past applied data and cover all missed packets.
     pub fn snapshot(
         &mut self,
         seq: u64,
@@ -143,7 +184,7 @@ impl L2Book {
     ) -> Result<(), String> {
         let result = self.replace(seq, bids, asks);
         if result.is_err() {
-            self.invalidate();
+            self.reject_packet(seq);
         }
         result
     }
@@ -154,13 +195,15 @@ impl L2Book {
         bids: &[(Decimal, u64)],
         asks: &[(Decimal, u64)],
     ) -> Result<(), String> {
-        if self.sequence.is_some_and(|last| seq <= last) {
+        if self.last_applied.is_some_and(|last| seq <= last)
+            || self.missed_through.is_some_and(|missed| seq < missed)
+        {
             return Err("stale L2 snapshot".into());
         }
         if bids.len().saturating_add(asks.len()) > self.max_levels {
             return Err("L2 level limit exceeded".into());
         }
-        self.invalidate();
+        self.clear_depth();
         for (map, rows) in [(&mut self.bids, bids), (&mut self.asks, asks)] {
             for &(price, size) in rows {
                 if price.coefficient() <= 0 || size == 0 || map.insert(price, size).is_some() {
@@ -168,7 +211,8 @@ impl L2Book {
                 }
             }
         }
-        self.sequence = Some(seq);
+        self.last_applied = Some(seq);
+        self.missed_through = None;
         Ok(())
     }
 
@@ -187,13 +231,13 @@ impl L2Book {
     pub fn update_batch(&mut self, seq: u64, rows: &[(Side, Decimal, u64)]) -> Result<(), String> {
         let result = self.patch(seq, rows);
         if result.is_err() {
-            self.invalidate();
+            self.reject_packet(seq);
         }
         result
     }
 
     fn patch(&mut self, seq: u64, rows: &[(Side, Decimal, u64)]) -> Result<(), String> {
-        if self.sequence.and_then(|s| s.checked_add(1)) != Some(seq) {
+        if self.sequence().and_then(|s| s.checked_add(1)) != Some(seq) {
             return Err("L2 gap or stale update, fresh snapshot required".into());
         }
         if rows.len() > self.max_levels.saturating_mul(2) {
@@ -217,7 +261,7 @@ impl L2Book {
         if self.bids.len() + self.asks.len() > self.max_levels {
             return Err("L2 level limit exceeded".into());
         }
-        self.sequence = Some(seq);
+        self.last_applied = Some(seq);
         Ok(())
     }
 
@@ -236,7 +280,7 @@ impl L2Book {
     }
 
     pub fn signals(&self, depth: usize) -> Result<DepthSignals, String> {
-        self.sequence.ok_or("L2 book requires a snapshot")?;
+        self.sequence().ok_or("L2 book requires a snapshot")?;
         DepthSignals::from_levels(self.levels(Side::Buy), self.levels(Side::Sell), depth)
     }
 }

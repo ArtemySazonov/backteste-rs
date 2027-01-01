@@ -6,7 +6,7 @@ Use a fresh build directory so an old wheel cannot satisfy a test. Run these com
 set -eu
 work=$(mktemp -d)
 python3.12 -m venv "$work/build"
-"$work/build/bin/python" -m pip install 'maturin>=1.9.4,<2'
+"$work/build/bin/python" -m pip install 'maturin>=1.12,<2'
 "$work/build/bin/maturin" sdist --out "$work/dist"
 tar -xzf "$work"/dist/backteste_rs-*.tar.gz -C "$work"
 (

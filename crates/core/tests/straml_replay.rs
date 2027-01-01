@@ -43,6 +43,7 @@ fn replay(boundary: ObservationBoundary) -> (BacktestEngine, RunReport) {
         starting_cash_rub: "5000".parse().unwrap(),
         replay: ReplayConfig {
             observation: boundary,
+            reject_trade_price_anomalies: true,
             max_position: 14,
             fee_schedule: FeeSchedule {
                 rate: "0.001".parse().unwrap(),
@@ -93,6 +94,7 @@ fn replay(boundary: ObservationBoundary) -> (BacktestEngine, RunReport) {
                 }
             });
     let report = engine.run(Rows(events)).unwrap();
+    assert_eq!(report.trade_price_anomalies, 0);
     (engine, report)
 }
 

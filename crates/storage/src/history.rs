@@ -1,7 +1,7 @@
 //! A single replayable alternative day. Keep one canonical MOEX representation
 //! for historical rows and synthetic rows, with provenance attached to each.
 use std::fmt::Write;
-use std::fs::{self, File};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,14 +12,14 @@ use backteste_rs_core::{
     Decimal, EventSeq, EventSource, FeedError, InstrumentId, OrderAction, OrderEvent, OrderId,
     Side, TradeId,
 };
-use backteste_rs_moex::{parse_timestamp, validate_date};
+use backteste_rs_moex::{parse_timestamp, validate_date, InputVersion};
 use parquet::arrow::arrow_reader::{ParquetRecordBatchReader, ParquetRecordBatchReaderBuilder};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
 use tempfile::NamedTempFile;
 
-use super::{check_destination, error};
+use super::{check_destination, error, prepare_parent, publication::sync_published_file};
 
 const BATCH_SIZE: usize = 8192;
 const DAY_MICROS: u64 = 86_400_000_000;
@@ -49,6 +49,7 @@ struct Session {
     seq: u64,
     time: u64,
     synthetic: bool,
+    pair: Option<(InstrumentId, TradeId, bool)>,
 }
 
 impl Session {
@@ -63,19 +64,39 @@ impl Session {
             seq: 0,
             time: 0,
             synthetic: false,
+            pair: None,
         })
+    }
+
+    // Unlike exchange NO or the sequence of a filtered stream, every
+    // alternative-history row is renumbered consecutively starting at one.
+    fn position(&mut self, seq: u64, time: u64) -> Result<(), String> {
+        let expected = self.seq.checked_add(1).ok_or("history NO overflow")?;
+        if seq != expected {
+            return Err(format!(
+                "nonconsecutive NO: expected {expected}, found {seq}"
+            ));
+        }
+        if time < self.time || time >= DAY_MICROS {
+            return Err("TIME outside day or decreasing".into());
+        }
+        self.seq = seq;
+        self.time = time;
+        Ok(())
+    }
+
+    fn finish(&self) -> Result<(), String> {
+        if let Some((_, id, _)) = &self.pair {
+            return Err(format!("incomplete synthetic trade {}", id.0));
+        }
+        Ok(())
     }
 
     /// Validate the same contract on write and read, including the boundary
     /// between the historical prefix and generated records at the same time.
     fn accept(&mut self, e: &OrderEvent, origin: &str) -> Result<(), String> {
         let t = e.timestamp.micros_since_midnight;
-        if e.sequence.0 <= self.seq {
-            return Err("NO must be positive and strictly increasing".into());
-        }
-        if t < self.time || t >= DAY_MICROS {
-            return Err("TIME outside day or decreasing".into());
-        }
+        self.position(e.sequence.0, t)?;
         match origin {
             "historical" | "inherited" if t <= self.cutoff && !self.synthetic => {}
             "generated" | "rematched" if t >= self.cutoff => self.synthetic = true,
@@ -97,8 +118,23 @@ impl Session {
             (OrderAction::Add | OrderAction::Cancel, None, None) => {}
             _ => return Err("TRADENO and positive TRADEPRICE required only for trades".into()),
         }
-        self.seq = e.sequence.0;
-        self.time = t;
+        // The matcher emits adjacent maker/taker rows, even across a
+        // Parquet batch boundary. Historical prefixes can interleave legs.
+        if let Some((symbol, id, generated)) = self.pair.take() {
+            if symbol != e.instrument
+                || Some(id) != e.trade_id
+                || generated != (origin == "generated")
+            {
+                return Err(format!(
+                    "inconsistent origin or missing leg for synthetic trade {}",
+                    id.0
+                ));
+            }
+        } else if self.synthetic {
+            if let Some(id) = e.trade_id {
+                self.pair = Some((e.instrument.clone(), id, origin == "generated"));
+            }
+        }
         Ok(())
     }
 }
@@ -202,7 +238,7 @@ impl HistoryWriter {
         let parent = destination
             .parent()
             .ok_or("missing history output parent")?;
-        fs::create_dir_all(parent).map_err(error)?;
+        prepare_parent(parent).map_err(error)?;
         let stage = tempfile::Builder::new()
             .prefix(".history-")
             .tempfile_in(parent)
@@ -251,14 +287,15 @@ impl HistoryWriter {
         if self.failed {
             return Err("cannot publish failed history".into());
         }
+        self.session.finish()?;
         if self.session.seq == 0 {
             return Err("cannot publish empty history".into());
         }
         self.flush()?;
         let file = self.writer.into_inner().map_err(error)?;
         file.as_file().sync_all().map_err(error)?;
-        file.persist_noclobber(self.destination).map_err(error)?;
-        Ok(())
+        file.persist_noclobber(&self.destination).map_err(error)?;
+        sync_published_file(&self.destination).map_err(error)
     }
 }
 
@@ -297,11 +334,8 @@ impl<'a> Row<'a> {
         })
     }
 
-    fn decode(
-        &self,
-        session: &mut Session,
-        timestamp: backteste_rs_core::Timestamp,
-    ) -> Result<OrderEvent, String> {
+    // Session identity and the canonical clock apply even to a discarded suffix.
+    fn timestamp(&self, session: &Session) -> Result<backteste_rs_core::Timestamp, String> {
         if self.text(10)? != session.date || self.number(11)? != session.cutoff {
             return Err("session_date or cutoff_micros changed within history".into());
         }
@@ -309,6 +343,14 @@ impl<'a> Row<'a> {
         if raw.len() != 12 {
             return Err("TIME must be HHMMSSffffff".into());
         }
+        parse_timestamp(raw)
+    }
+
+    fn decode(
+        &self,
+        session: &mut Session,
+        timestamp: backteste_rs_core::Timestamp,
+    ) -> Result<OrderEvent, String> {
         let event = OrderEvent {
             sequence: EventSeq(self.number(0)?),
             instrument: InstrumentId(self.text(1)?.to_owned()),
@@ -347,6 +389,7 @@ impl<'a> Row<'a> {
 /// validated by the same core replay code used for ordinary MOEX logs.
 pub struct HistoryReader {
     path: PathBuf,
+    pub(crate) version: InputVersion,
     reader: ParquetRecordBatchReader,
     batch: RecordBatch,
     index: usize,
@@ -359,11 +402,13 @@ pub struct HistoryReader {
 
 impl HistoryReader {
     pub fn open(path: &Path) -> Result<Self, String> {
-        Self::read_header(path).map_err(|e| format!("{}: {e}", path.display()))
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        Self::read_header(&path).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     fn read_header(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| e.to_string())?;
+        let version = InputVersion::from_file(&file)?;
         let builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(|e| e.to_string())?;
         let expected = schema();
         let fields = builder.schema().fields();
@@ -392,6 +437,7 @@ impl HistoryReader {
         let session = Session::new(first.text(10)?, first.number(11)?)?;
         Ok(Self {
             path: path.to_owned(),
+            version,
             reader,
             batch,
             index: 0,
@@ -417,29 +463,39 @@ impl HistoryReader {
     }
 
     fn advance(&mut self) -> Result<Option<OrderEvent>, String> {
-        while self.index >= self.batch.num_rows() {
-            let Some(batch) = self.reader.next() else {
-                return Ok(None);
+        loop {
+            while self.index >= self.batch.num_rows() {
+                let Some(batch) = self.reader.next() else {
+                    self.session.finish()?;
+                    self.version.verify_path(&self.path)?;
+                    self.ended = true;
+                    return Ok(None);
+                };
+                self.batch = batch.map_err(|e| e.to_string())?;
+                self.index = 0;
+            }
+            let row = Row {
+                batch: &self.batch,
+                index: self.index,
             };
-            self.batch = batch.map_err(|e| e.to_string())?;
-            self.index = 0;
+            let timestamp = row.timestamp(&self.session)?;
+            if self
+                .until
+                .is_some_and(|t| timestamp.micros_since_midnight > t)
+            {
+                // Check the unfiltered timeline without interpreting order
+                // fields that belong only to the discarded future.
+                self.session
+                    .position(row.number(0)?, timestamp.micros_since_midnight)?;
+                self.rows += 1;
+                self.index += 1;
+                continue;
+            }
+            let event = row.decode(&mut self.session, timestamp)?;
+            self.rows += 1;
+            self.index += 1;
+            return Ok(Some(event));
         }
-        let row = Row {
-            batch: &self.batch,
-            index: self.index,
-        };
-        let timestamp = parse_timestamp(row.text(3)?)?;
-        if self
-            .until
-            .is_some_and(|t| timestamp.micros_since_midnight > t)
-        {
-            self.ended = true;
-            return Ok(None);
-        }
-        let event = row.decode(&mut self.session, timestamp)?;
-        self.rows += 1;
-        self.index += 1;
-        Ok(Some(event))
     }
 }
 
@@ -467,6 +523,7 @@ impl EventSource for HistoryReader {
 mod tests {
     use super::*;
     use backteste_rs_core::{BacktestConfig, BacktestEngine, InstrumentConfig, ReplayConfig};
+    use std::fs;
 
     const DATE: &str = "20240229";
     const CUTOFF: u64 = 3_723_004_000;
@@ -575,6 +632,29 @@ mod tests {
     }
 
     #[test]
+    fn parquet_session_requires_an_in_day_cutoff_and_complete_consumption() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("day.parquet");
+        let mut writer = HistoryWriter::new(&path, DATE, CUTOFF).unwrap();
+        writer.push(&add(1), "historical").unwrap();
+        writer.finish().unwrap();
+        let day = crate::session::Day::select(&[path], DATE).unwrap();
+        assert!(day
+            .read(Some(DAY_MICROS), |_| Ok(()))
+            .unwrap_err()
+            .contains("cutoff outside session day"));
+        assert!(day
+            .read(None, |_| Ok(()))
+            .unwrap_err()
+            .contains("stopped before EOF"));
+        day.read(Some(CUTOFF), |source| {
+            assert_eq!(source.next_event().unwrap(), Some(add(1)));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn failed_history_never_publishes_or_overwrites_a_concurrent_destination() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("error.parquet");
@@ -618,6 +698,13 @@ mod tests {
         let failure = reader.next_event().unwrap_err();
         assert!(failure.0.contains("invalid.parquet: row 2") && failure.0.contains("VOLUME"));
         assert_eq!(reader.next_event().unwrap_err(), failure);
+        let day = crate::session::Day::select(&[path], DATE).unwrap();
+        let swallowed = day.read(None, |src| {
+            assert!(src.next_event().unwrap().is_some());
+            assert!(src.next_event().is_err());
+            Ok(())
+        });
+        assert_eq!(swallowed.unwrap_err(), failure.0);
     }
 
     #[test]

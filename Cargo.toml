@@ -1,3 +1,6 @@
 [workspace]
 members = ["crates/core", "crates/moex", "crates/python", "crates/storage"]
 resolver = "2"
+
+[workspace.package]
+authors = ["Artemy Sazonov"]

@@ -342,6 +342,43 @@ fn physical(ordinal: u64, sequence: u64) -> OrderEvent {
 }
 
 #[test]
+fn filtering_cannot_hide_a_reordered_source_in_prefix_or_rematching() {
+    let skipped = OrderEvent {
+        instrument: InstrumentId("OTHER".into()),
+        ..physical(3, 81)
+    };
+    // Cover the prefix, the cutoff transition, and a later window.
+    for (cutoff, next, cause) in [
+        (4, physical(4, 77), "Sequence"),
+        (4, physical(2, 93), "Timestamp"),
+        (3, physical(4, 77), "Sequence"),
+        (1, physical(4, 77), "Sequence"),
+        (1, physical(2, 93), "Timestamp"),
+    ] {
+        let (prefix, future): (Vec<_>, Vec<_>) = [physical(1, 51), skipped.clone(), next]
+            .into_iter()
+            .partition(|event| event.timestamp.micros_since_midnight <= cutoff);
+        let mut output = Vec::new();
+        let mut emit = |event: &OrderEvent| {
+            output.push(event.sequence.0);
+            Ok(())
+        };
+        let result = HistoryBranch::load_continuing(
+            &mut Rows(prefix.into_iter()),
+            &instruments(),
+            cutoff,
+            ReplayConfig::default(),
+            10,
+            &mut emit,
+        )
+        .and_then(|mut branch| branch.advance(&mut Rows(future.into_iter()), 4, &mut emit));
+        let err = result.unwrap_err();
+        assert!(err.contains(cause), "{err}");
+        assert_eq!(output, [1]);
+    }
+}
+
+#[test]
 fn dense_branch_output_cannot_hide_a_duplicate_or_regressing_source_row() {
     for backend in [OrderBookBackend::Tree, ring(1, 2)] {
         let config = ReplayConfig {

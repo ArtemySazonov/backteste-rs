@@ -1,6 +1,18 @@
-# Upgrading to 0.3.0
+# Upgrading backteste-rs
 
-The new Rust [StraML module](straml.md) is opt-in. Bind parameters with `straml::Strategy::compile` and pass the result to `add_strategy` or call `on_quote` directly. Existing strategy factories and Python bindings are unchanged. Downstream vendored builds need the updated core and its `peg` dependency.
+## Unreleased
+
+The Rust [StraML module](straml.md) is opt-in. Bind parameters with `straml::Strategy::compile` and pass the result to `add_strategy` or call `on_quote` directly. Existing strategy factories and Python bindings are unchanged. Vendored builds need the updated core and its `peg` dependency.
+
+## Changes in 0.4.1
+
+The first packaged release is 0.4.1. The 0.4.0 tag was kept for provenance after CI detected a checkout that lost the tag annotation. No engine behaviour changed between these two tags.
+
+## Changes in 0.4.0
+
+Install the [GitHub package](release.md) by digest. Keep the four local crates at the same version. The default engine counts trades outside a positive order-price limit. Inspect `trade_price_anomalies` or pass `reject_trade_price_anomalies=True` to stop at the first discrepancy. This setting is independent of `fail_on_rejection` and the optional current ISS snapshot. Cash, position and attribution calculations use checked exact arithmetic. A failed archive run leaves the previous inputs intact.
+
+## Changes in 0.3.0
 
 The default book remains the tree. Rust callers constructing an `Observation` directly must supply `updated` and `session`. Existing native strategies inherit a no-op `on_execution` method. The new [TWAP example](blocks.md) is opt-in. Existing streaming calls retain their argument order.
 
@@ -8,7 +20,7 @@ The Rust helpers `date_from_ymd` and `parse_session_date` return a `time::Date`.
 
 ## Combining the streaming and development APIs
 
-The four crates and the Python distribution use version 0.3.0. Python builds use the locked PyO3 0.29 release. Use `backteste_rs.__version__` to check the installed extension. Older 0.1.0 wheels lack `FeatureConfig`, `calculate_features`, `OrderCommand` and `AlternativeHistory`.
+The four crates and the Python distribution use version 0.4.1. Python builds use the locked PyO3 0.29 release. Use `backteste_rs.__version__` to check the installed extension. Older 0.1.0 wheels lack `FeatureConfig`, `calculate_features`, `OrderCommand` and `AlternativeHistory`.
 
 The optional [current ISS metadata](python.md#current-moex-iss-metadata) must be passed by keyword as `iss_metadata=[snapshot]`. The positional argument after `completed_trade_pair_limit` remains `max_live_orders`. The current metadata cannot change historical order sizes or prices.
 

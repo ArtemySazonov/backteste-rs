@@ -1,6 +1,6 @@
 # MOEX input and archive limits
 
-`MoexEventSource::from_reader` accepts a Rust reader and `from_path` opens plain files. The parser accepts the [type A header](moex-format.md), UTF-8 text, LF or CRLF and one complete CSV record per physical line. It validates all fields before symbol selection, skips blank lines and reports physical line numbers. `EventSeq` counts data records from one independently of NO. A parse failure permanently stops that source.
+`MoexEventSource::from_reader` accepts a Rust reader and `from_path` opens plain files. The parser accepts the [type A header](moex-format.md), UTF-8 text, LF or CRLF and one complete CSV record per physical line. It validates all fields before symbol selection, skips blank lines and reports physical line numbers. `EventSeq` counts data records from one independently of NO. A parse failure permanently stops that source. Quoted fields allow doubled quotes. A field separator or line ending must immediately follow the closing quote. Every record timestamp must be at least as late as the preceding physical record, including those for unselected symbols. Cutoff reads continue checking timestamps through EOF without applying later orders.
 
 `discover` takes ZIPs and/or plain daily files. It sorts by calendar date parsed from OrderLogYYYYMMDD with an optional .txt or .csv extension. A date represents one complete session. Duplicate dates, invalid dates and empty archives fail. ZIP files may contain safe subdirectories. Keep unrelated files out of the archive.
 

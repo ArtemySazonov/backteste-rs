@@ -247,3 +247,36 @@ fn check_actual_bytes_instead_of_trusting_declared_size() {
         assert!(session.replay(drain).unwrap_err().contains("byte count"));
     }
 }
+
+#[test]
+fn same_sized_log_replaced_before_or_during_replay_is_rejected() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("OrderLog20240229");
+    let replace = || {
+        let other = dir.path().join("next");
+        fs::write(&other, LOG.replace("12.34", "67.89")).unwrap();
+        File::options()
+            .write(true)
+            .open(&other)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+            .unwrap();
+        fs::rename(&other, &path).unwrap();
+    };
+    for during in [false, true] {
+        fs::write(&path, LOG).unwrap();
+        let session = discover(std::slice::from_ref(&path)).unwrap().remove(0);
+        if !during {
+            replace();
+        }
+        let err = session
+            .replay(|source| {
+                if during {
+                    replace();
+                }
+                drain(source)
+            })
+            .unwrap_err();
+        assert!(err.contains("changed after discovery"), "{err}");
+    }
+}

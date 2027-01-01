@@ -1,7 +1,9 @@
 [package]
 name = "backteste-rs-core"
-version = "0.3.0"
+version = "0.4.1"
 edition = "2021"
+authors.workspace = true
+license-file = "../../LICENSE"
 description = "Exact-decimal order books, event replay, paper execution and settlement accounting"
 repository = "https://github.com/ArtemySazonov/backteste-rs"
 
