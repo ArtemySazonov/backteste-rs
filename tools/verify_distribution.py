@@ -53,6 +53,7 @@ def check_source(archive):
         "backteste_rs.pyi",
         "crates/*/Cargo.toml",
         "crates/*/**/*.rs",
+        "crates/core/examples/twap.straml",
         "tests/test_*.py",
         "examples/*.py",
         "benchmarks/*.py",

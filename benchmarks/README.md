@@ -26,6 +26,38 @@ heaptrack "$bench" --test
 
 Inspect the allocation calls and peak heap in Heaptrack, including the stacks under the engine's replay methods. Running under a profiler adds timing overhead.
 
+## StraML
+
+`cargo test --locked -p backteste-rs-core --test straml` runs the [same workloads](../crates/core/benches/straml/mod.rs) once and checks order counts and total units. CI also runs the entire Criterion suite in smoke mode. Neither check imposes timing thresholds.
+
+```sh
+cargo bench --locked -p backteste-rs-core --bench replay -- --test
+cargo bench --locked -p backteste-rs-core --bench replay -- straml
+```
+
+`straml/compile_twap` measures parsing, binding and dropping a fresh instance of the [sample strategy](../crates/core/examples/twap.straml). `straml/setup_native_twap` measures construction and teardown of the Rust quote handler. The other cases time 1,024 prebuilt quotes per iteration, with fresh strategy setup outside the timer. Each quote raises the midpoint by one cent. Measurements end at order intent generation and exclude replay, risk checks and fills.
+
+| Case | Interval between quotes | Expected result at 10 units per lot |
+| --- | --- | --- |
+| `twap` | 1 second | 1,024 orders, one per window |
+| `throttled` | 1 millisecond | 2 orders across two one-second windows |
+| `ma_ar` | 1 second | 993 orders after warming a 32-sample weighted average and a two-coefficient forecast |
+
+### Compare TWAP implementations
+
+The [parity test](../crates/core/tests/straml.rs) checks every decision, including skipped quotes, instrument, side, quantity and limit. Both implementations start at time zero with 1,024 lots and 1,024 one-second windows. Run the same tests and timed workloads with the commands below.
+
+```sh
+cargo test --locked -p backteste-rs-core --test straml twap_benchmark_pairs
+cargo bench --locked -p backteste-rs-core --bench replay -- \
+  '^straml/(setup_native_twap|compile_twap|twap|throttled|native_twap|native_throttled|decide/.*)$'
+```
+
+* **Book observations** use `straml/decide/{twap,throttled}/{rust,straml}`. Both strategies receive the same prebuilt L3 snapshots through `dyn NativeStrategy::decide`. The built-in Rust `Twap` takes a fixed IOC limit, so both versions use 200, above every ask. Timing includes each strategy's book reads and signal calculations.
+* **Direct quotes** pair `straml/{twap,throttled}` with `straml/{native_twap,native_throttled}`. Both receive the same precomputed `DepthSignals` and use the current ask as the IOC limit. The Rust handler uses the core `TwapSchedule` and `TwapCursor`. This pair measures the unmodified example without book reads.
+
+Divide the difference in batch times by 1,024 for the extra time per input quote. Compare timings within each pair. The two millisecond-feed orders are spread across the entire batch, so dividing its timing by two would also charge each order for many skipped updates.
+
 ## ZIP to Parquet
 
 Build and install the release wheel in a virtual environment on Linux or macOS.

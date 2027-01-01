@@ -15,6 +15,7 @@ path = "src/lib.rs"
 time = { version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 num-bigint = "0.4"
+peg = "0.8.6"
 
 [dev-dependencies]
 serde_json = "1"

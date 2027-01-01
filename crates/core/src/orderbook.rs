@@ -261,6 +261,14 @@ impl Book {
             .map(move |(price, visible)| self.level(side, price, visible))
     }
 
+    /// Inside price and size without looking up order counts or merging iterators.
+    pub(crate) fn best_quote(&self, side: Side) -> Option<(Decimal, u64)> {
+        match side {
+            Side::Buy => self.bids.best(side),
+            Side::Sell => self.asks.best(side),
+        }
+    }
+
     pub fn best_bid(&self) -> Option<Level> {
         let (price, volume) = self.bids.best(Side::Buy)?;
         Some(self.level(Side::Buy, price, volume))

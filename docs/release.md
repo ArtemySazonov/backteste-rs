@@ -29,7 +29,7 @@ backteste-rs-core = { version = "=0.4.1", path = "engine/backteste_rs-0.4.1/crat
 
 Before 1.0, bump the minor for new interfaces and breaking changes. Reserve patches for compatible fixes. From 1.0, bump the major for incompatible changes, minor for compatible additions and patch for fixes. Release only stable `vMAJOR.MINOR.PATCH` tags. Bump all crate versions, exact internal requirements, the lockfile and `pyproject.toml` together. Document any migration.
 
-1. Push the reviewed commit to `dev/backteste-rs` and check CI. Check the source and artifact names for private material.
+1. Push the reviewed commit to `dev` and check CI. Check the source and artifact names for private material.
 2. On that exact commit, create an annotated tag, for example `git tag -a v0.4.1 -m "backteste-rs 0.4.1"`. Push just that tag with `git push origin refs/tags/v0.4.1`.
 3. CI checks the version, tag, branch lineage, tests, audit and verified wheel. It publishes the tested source package, reads it back through its version tag and compares the bytes. A different manifest under the same tag stops the job. Inspect the package digest and downloaded release assets before updating a client.
 4. A newly created GitHub package can be private even for a public repository. Grant consuming repositories **Read** in **Manage Actions access**, or explicitly select public package visibility if appropriate. Both operations are independent of Git visibility.

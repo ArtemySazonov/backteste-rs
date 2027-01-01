@@ -1,10 +1,12 @@
 use backteste_rs_core::{
     BacktestConfig, BacktestEngine, Book, Decimal, EventSeq, EventSource, FeedError,
-    InstrumentConfig, InstrumentId, ObservationBoundary, OrderAction, OrderBookBackend, OrderEvent,
-    OrderId, ReplayConfig, Side, Timestamp, TradeId,
+    InstrumentConfig, InstrumentId, NativeStrategy, ObservationBoundary, OrderAction,
+    OrderBookBackend, OrderEvent, OrderId, ReplayConfig, Side, Timestamp, TradeId,
 };
-use criterion::{criterion_group, criterion_main, Criterion, Throughput};
+use criterion::{criterion_group, criterion_main, BatchSize, Criterion, Throughput};
 use std::hint::black_box;
+
+mod straml;
 
 const OPEN_ORDERS: u64 = 128;
 const ROWS: u64 = OPEN_ORDERS * 2 * 128;
@@ -168,5 +170,54 @@ fn price_levels(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, benchmark, price_levels);
+fn strategies(c: &mut Criterion) {
+    let id = InstrumentId("TEST".into());
+    let quotes = straml::quotes();
+    let mut group = c.benchmark_group("straml");
+    group.bench_function("setup_native_twap", |b| {
+        b.iter(|| straml::native_quotes(black_box(&id)));
+    });
+    group.bench_function("compile_twap", |b| {
+        b.iter(|| straml::Case::Twap.compile(black_box(&id)));
+    });
+    group.throughput(Throughput::Elements(straml::QUOTES));
+    for (name, case) in straml::CASES {
+        group.bench_function(name, |b| {
+            b.iter_batched_ref(
+                || case.compile(&id),
+                |strategy| case.run(|i, t| strategy.on_quote(&id, 1, t, quotes[i])),
+                BatchSize::PerIteration,
+            );
+        });
+    }
+    for (name, case) in straml::TWAP_CASES {
+        group.bench_function(format!("native_{name}"), |b| {
+            b.iter_batched_ref(
+                || straml::native_quotes(&id),
+                |strategy| case.run(|i, t| strategy(&id, t, quotes[i])),
+                BatchSize::PerIteration,
+            );
+        });
+    }
+    let snapshots = straml::Snapshots::new(&id, &quotes);
+    for (name, case) in straml::TWAP_CASES {
+        for implementation in ["rust", "straml"] {
+            group.bench_function(format!("decide/{name}/{implementation}"), |b| {
+                b.iter_batched_ref(
+                    || -> Box<dyn NativeStrategy> {
+                        match implementation {
+                            "rust" => Box::new(straml::native_book(&id)),
+                            _ => Box::new(straml::straml_book(&id)),
+                        }
+                    },
+                    |strategy| case.run(|i, t| strategy.decide(&snapshots.view(&id, i, t))),
+                    BatchSize::PerIteration,
+                );
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, benchmark, price_levels, strategies);
 criterion_main!(benches);

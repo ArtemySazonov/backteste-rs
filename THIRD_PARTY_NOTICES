@@ -169,6 +169,12 @@ once_cell 1.21.4  (MIT OR Apache-2.0)
 parquet 60.2.0  (Apache-2.0)
   [6] LICENSE.txt
   [7] NOTICE.txt
+peg 0.8.6  (MIT)
+  [48] LICENSE
+peg-macros 0.8.6  (MIT)
+  [48] LICENSE
+peg-runtime 0.8.6  (MIT)
+  [48] LICENSE
 pin-project-lite 0.2.19  (Apache-2.0 OR MIT)
   [36] LICENSE-APACHE
   [29] LICENSE-MIT
@@ -176,32 +182,32 @@ portable-atomic 1.15.0  (Apache-2.0 OR MIT)
   [36] LICENSE-APACHE
   [29] LICENSE-MIT
 powerfmt 0.2.1  (MIT OR Apache-2.0)
-  [48] LICENSE-Apache
-  [49] LICENSE-MIT
+  [49] LICENSE-Apache
+  [50] LICENSE-MIT
 proc-macro2 1.0.107  (MIT OR Apache-2.0)
   [15] LICENSE-APACHE
   [29] LICENSE-MIT
 pyo3 0.29.3  (MIT OR Apache-2.0)
-  [50] LICENSE-APACHE
-  [51] LICENSE-MIT
-  [50] pyo3-runtime/LICENSE-APACHE
-  [51] pyo3-runtime/LICENSE-MIT
+  [51] LICENSE-APACHE
+  [52] LICENSE-MIT
+  [51] pyo3-runtime/LICENSE-APACHE
+  [52] pyo3-runtime/LICENSE-MIT
 pyo3-ffi 0.29.3  (MIT OR Apache-2.0)
-  [50] LICENSE-APACHE
-  [51] LICENSE-MIT
+  [51] LICENSE-APACHE
+  [52] LICENSE-MIT
 pyo3-macros 0.29.3  (MIT OR Apache-2.0)
-  [50] LICENSE-APACHE
-  [51] LICENSE-MIT
+  [51] LICENSE-APACHE
+  [52] LICENSE-MIT
 pyo3-macros-backend 0.29.3  (MIT OR Apache-2.0)
-  [50] LICENSE-APACHE
-  [51] LICENSE-MIT
+  [51] LICENSE-APACHE
+  [52] LICENSE-MIT
 quote 1.0.47  (MIT OR Apache-2.0)
   [15] LICENSE-APACHE
   [29] LICENSE-MIT
 r-efi 7.2.0  (MIT OR Apache-2.0 OR LGPL-2.1-or-later)
-  [52] AUTHORS
+  [53] AUTHORS
 rustix 1.1.6  (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-  [53] COPYRIGHT
+  [54] COPYRIGHT
   [1] LICENSE-APACHE
   [45] LICENSE-Apache-2.0_WITH_LLVM-exception
   [29] LICENSE-MIT
@@ -221,7 +227,7 @@ serde_json 1.0.157  (MIT OR Apache-2.0)
   [15] LICENSE-APACHE
   [29] LICENSE-MIT
 slab 0.4.12  (MIT)
-  [54] LICENSE
+  [55] LICENSE
 syn 2.0.119  (MIT OR Apache-2.0)
   [15] LICENSE-APACHE
   [29] LICENSE-MIT
@@ -230,24 +236,24 @@ syn 3.0.10  (MIT OR Apache-2.0)
   [29] LICENSE-MIT
 tempfile 3.27.0  (MIT OR Apache-2.0)
   [1] LICENSE-APACHE
-  [55] LICENSE-MIT
+  [56] LICENSE-MIT
 time 0.3.55  (MIT OR Apache-2.0)
   [36] LICENSE-Apache
-  [56] LICENSE-MIT
+  [57] LICENSE-MIT
 time-core 0.1.9  (MIT OR Apache-2.0)
   [36] LICENSE-Apache
-  [56] LICENSE-MIT
+  [57] LICENSE-MIT
 tiny-keccak 2.0.2  (CC0-1.0)
   [16] LICENSE
 twox-hash 2.1.5  (MIT)
-  [57] LICENSE.txt
+  [58] LICENSE.txt
 typed-path 0.13.0  (MIT OR Apache-2.0)
   [15] LICENSE-APACHE
   [29] LICENSE-MIT
 unicode-ident 1.0.27  ((MIT OR Apache-2.0) AND Unicode-3.0)
   [15] LICENSE-APACHE
   [29] LICENSE-MIT
-  [58] LICENSE-UNICODE
+  [59] LICENSE-UNICODE
 wasm-bindgen 0.2.130  (MIT OR Apache-2.0)
   [1] LICENSE-APACHE
   [12] LICENSE-MIT
@@ -261,61 +267,61 @@ wasm-bindgen-shared 0.2.130  (MIT OR Apache-2.0)
   [1] LICENSE-APACHE
   [12] LICENSE-MIT
 windows-core 0.62.2  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 windows-implement 0.60.2  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 windows-interface 0.59.3  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 windows-link 0.101.0  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 windows-link 0.2.1  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 windows-result 0.4.1  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 windows-strings 0.5.1  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 windows-sys 0.101.0  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 windows-sys 0.61.2  (MIT OR Apache-2.0)
-  [59] license-apache-2.0
-  [60] license-mit
+  [60] license-apache-2.0
+  [61] license-mit
 zerocopy 0.8.66  (BSD-2-Clause OR Apache-2.0 OR MIT)
-  [61] LICENSE-APACHE
-  [62] LICENSE-BSD
-  [63] LICENSE-MIT
+  [62] LICENSE-APACHE
+  [63] LICENSE-BSD
+  [64] LICENSE-MIT
 zerocopy-derive 0.8.66  (BSD-2-Clause OR Apache-2.0 OR MIT)
-  [61] LICENSE-APACHE
-  [62] LICENSE-BSD
-  [63] LICENSE-MIT
+  [62] LICENSE-APACHE
+  [63] LICENSE-BSD
+  [64] LICENSE-MIT
 zeroize 1.9.2  (Apache-2.0 OR MIT)
-  [64] LICENSE-APACHE
-  [65] LICENSE-MIT
-zeroize_derive 1.5.0  (Apache-2.0 OR MIT)
-  [64] LICENSE-APACHE
+  [65] LICENSE-APACHE
   [66] LICENSE-MIT
+zeroize_derive 1.5.0  (Apache-2.0 OR MIT)
+  [65] LICENSE-APACHE
+  [67] LICENSE-MIT
 zip 9.10.0  (MIT)
-  [67] LICENSE
-zlib-rs 0.6.10  (Zlib)
   [68] LICENSE
+zlib-rs 0.6.10  (Zlib)
+  [69] LICENSE
 zmij 1.0.23  (MIT)
   [29] LICENSE-MIT
 zstd 0.14.5  (BSD-3-Clause)
-  [69] LICENSE
+  [70] LICENSE
 zstd-safe 8.4.0  (BSD-3-Clause)
-  [69] LICENSE
+  [70] LICENSE
 zstd-sys 2.2.0+zstd.1.6.0  (BSD-3-Clause AND BSD-2-Clause)
-  [69] LICENSE
-  [70] LICENSE.BSD-2-Clause
-  [71] LICENSE.BSD-3-Clause
-  [72] zstd/LICENSE
+  [70] LICENSE
+  [71] LICENSE.BSD-2-Clause
+  [72] LICENSE.BSD-3-Clause
+  [73] zstd/LICENSE
 
 ========== [1] ==========
 
@@ -3790,6 +3796,34 @@ SOFTWARE.
 
 ========== [48] ==========
 
+Copyright (C) 2013 Kevin Mehall
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+========== [49] ==========
+
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -3992,7 +4026,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-========== [49] ==========
+========== [50] ==========
 
 Copyright (c) 2023 Jacob Pratt et al.
 
@@ -4014,7 +4048,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-========== [50] ==========
+========== [51] ==========
 
 Copyright (c) 2017-present PyO3 Project and Contributors.  https://github.com/PyO3
 
@@ -4195,7 +4229,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
 END OF TERMS AND CONDITIONS
 
-========== [51] ==========
+========== [52] ==========
 
 Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
 
@@ -4223,7 +4257,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-========== [52] ==========
+========== [53] ==========
 
 LICENSE:
         This project is triple-licensed under the MIT License, the Apache
@@ -4304,7 +4338,7 @@ AUTHORS: (ordered alphabetically)
         Tom Gundersen <teg@jklm.no>
         Trevor Gross <tmgross@umich.edu>
 
-========== [53] ==========
+========== [54] ==========
 
 Short version for non-lawyers:
 
@@ -4336,7 +4370,7 @@ is licensed under:
 
 at your option.
 
-========== [54] ==========
+========== [55] ==========
 
 Copyright (c) 2019 Carl Lerche
 
@@ -4364,7 +4398,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-========== [55] ==========
+========== [56] ==========
 
 Copyright (c) 2015 Steven Allen
 
@@ -4392,7 +4426,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-========== [56] ==========
+========== [57] ==========
 
 Copyright (c) Jacob Pratt et al.
 
@@ -4414,7 +4448,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-========== [57] ==========
+========== [58] ==========
 
 The MIT License (MIT)
 
@@ -4438,7 +4472,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-========== [58] ==========
+========== [59] ==========
 
 UNICODE LICENSE V3
 
@@ -4480,7 +4514,7 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
-========== [59] ==========
+========== [60] ==========
 
 Apache License
                            Version 2.0, January 2004
@@ -4684,7 +4718,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-========== [60] ==========
+========== [61] ==========
 
 MIT License
 
@@ -4708,7 +4742,7 @@ MIT License
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
 
-========== [61] ==========
+========== [62] ==========
 
 Apache License
                            Version 2.0, January 2004
@@ -4912,7 +4946,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-========== [62] ==========
+========== [63] ==========
 
 Copyright 2019 The Fuchsia Authors.
 
@@ -4939,7 +4973,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-========== [63] ==========
+========== [64] ==========
 
 Copyright 2023 The Fuchsia Authors
 
@@ -4967,7 +5001,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-========== [64] ==========
+========== [65] ==========
 
 Apache License
                            Version 2.0, January 2004
@@ -5171,7 +5205,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-========== [65] ==========
+========== [66] ==========
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
@@ -5199,7 +5233,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-========== [66] ==========
+========== [67] ==========
 
 Copyright (c) 2019-2026 The RustCrypto Project Developers
 
@@ -5227,7 +5261,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-========== [67] ==========
+========== [68] ==========
 
 The MIT License (MIT)
 
@@ -5251,7 +5285,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-========== [68] ==========
+========== [69] ==========
 
 (C) 2024 Trifecta Tech Foundation
 
@@ -5273,7 +5307,7 @@ freely, subject to the following restrictions:
 
 3. This notice may not be removed or altered from any source distribution.
 
-========== [69] ==========
+========== [70] ==========
 
 BSD 3-Clause License
 
@@ -5304,7 +5338,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-========== [70] ==========
+========== [71] ==========
 
 The decoders for legacy formats, in zstd/lib/legacy/, include code under the
 2-clause BSD license:
@@ -5336,7 +5370,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-========== [71] ==========
+========== [72] ==========
 
 The auto-generated bindings are under the 3-clause BSD license:
 
@@ -5371,7 +5405,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-========== [72] ==========
+========== [73] ==========
 
 BSD License
 

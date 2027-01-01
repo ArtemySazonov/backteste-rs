@@ -1,4 +1,10 @@
-# Upgrading to 0.4.1
+# Upgrading backteste-rs
+
+## Unreleased
+
+The Rust [StraML module](straml.md) is opt-in. Bind parameters with `straml::Strategy::compile` and pass the result to `add_strategy` or call `on_quote` directly. Existing strategy factories and Python bindings are unchanged. Vendored builds need the updated core and its `peg` dependency.
+
+## Changes in 0.4.1
 
 The first packaged release is 0.4.1. The 0.4.0 tag was kept for provenance after CI detected a checkout that lost the tag annotation. No engine behaviour changed between these two tags.
 

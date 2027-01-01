@@ -19,7 +19,7 @@ class ReleaseTests(unittest.TestCase):
         package.git("config", "user.name", "test")
         package.git("config", "user.email", "test@example.invalid")
         package.git("commit", "-q", "--allow-empty", "-m", "release")
-        self.branch = "refs/remotes/origin/dev/backteste-rs"
+        self.branch = "refs/remotes/origin/dev"
         package.git("update-ref", self.branch, "HEAD")
         package.git("tag", "-a", "v0.10.0", "-m", "release")
 

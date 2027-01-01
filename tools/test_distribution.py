@@ -31,6 +31,9 @@ class DistributionTests(unittest.TestCase):
         self.src = checkout / "crates/core/src/lib.rs"
         self.src.parent.mkdir(parents=True)
         self.src.write_text("fn sample() {}")
+        self.strategy = checkout / "crates/core/examples/twap.straml"
+        self.strategy.parent.mkdir(parents=True)
+        self.strategy.write_text("strategy twap")
         for name in (*verify_distribution.FILES, "Cargo.lock", "backteste_rs.pyi"):
             (checkout / name).write_text(name)
         with tarfile.open(self.source, "w:gz") as archive:
@@ -41,6 +44,13 @@ class DistributionTests(unittest.TestCase):
     def test_changed_sources_are_detected_before_build(self):
         self.src.write_text("fn different() {}")
         with tarfile.open(self.source) as archive, self.assertRaisesRegex(ValueError, "lib.rs"):
+            verify_distribution.check_source(archive)
+
+    def test_strategy_source_must_match_the_checkout(self):
+        self.strategy.write_text("strategy different")
+        with tarfile.open(self.source) as archive, self.assertRaisesRegex(
+            ValueError, "Different source file: crates/core/examples/twap.straml"
+        ):
             verify_distribution.check_source(archive)
 
     def test_extra_non_source_files_cannot_enter_the_distribution(self):

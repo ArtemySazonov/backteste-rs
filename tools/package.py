@@ -38,7 +38,7 @@ def check_release(tag, expected):
         "rev-parse", "HEAD"
     ):
         raise ValueError("Expected an annotated tag on this commit")
-    git("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/dev/backteste-rs")
+    git("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/dev")
     for previous in git("tag", "--list", "v*").splitlines():
         if VERSION.fullmatch(previous[1:]) and tuple(
             map(int, previous[1:].split("."))
